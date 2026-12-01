@@ -1,0 +1,288 @@
+{
+    "theme": {
+        "accent_color": "#B80000",
+        "accent_contrast": "#FFFFFF",
+        "scroll_intensity": "full",
+        "scroll_lerp": 0.1,
+        "announcement": "LIMITED DROP | NUMBERED PIECES | NEVER RESTOCKED | #NORULESJUSTCULTURE"
+    },
+    "hero": {
+        "headline": "NOCTURNAL SERIES\\nDROP 01",
+        "subheadline": "LIMITED DROP | NUMBERED PIECES | NEVER RESTOCKED | #NORULESJUSTCULTURE",
+        "cta_text": "SHOP ALL",
+        "media_type": "image",
+        "media_path": "uploads/media/fc7108b9209214edc771.jpg"
+    },
+    "shipping_threshold": 150,
+    "products": [
+        {
+            "id": "p-nightshift-hoodie",
+            "name": "Night Shift Reflective Hoodie",
+            "sku": "NNR-NSH-001",
+            "category": "HOODIES",
+            "price": 138,
+            "badge": "BEST SELLER",
+            "material": "520GSM HEAVYWEIGHT FLEECE",
+            "fit": "DROP SHOULDER / BOXY",
+            "art": "reflective",
+            "description": "Our signature pullover. 520GSM brushed-back fleece, 3M reflective piping across the shoulders and a oversized hood built for the night ride.",
+            "sizes": [
+                "S",
+                "M",
+                "L",
+                "XL",
+                "XXL"
+            ],
+            "sold_out": [
+                "XXL"
+            ],
+            "image": "",
+            "image_type": "image",
+            "sort_order": 0
+        },
+        {
+            "id": "p-apex-jacket",
+            "name": "Apex Moto Track Jacket",
+            "sku": "NNR-APX-002",
+            "category": "OUTERWEAR",
+            "price": 210,
+            "badge": "NEW DROP",
+            "material": "420GSM TECH TWILL",
+            "fit": "RIDING CUT / TRUE TO SIZE",
+            "art": "track",
+            "description": "A technical track jacket with reinforced panels, matte hardware and reflective 99 piping. Built for speed on and off the bike.",
+            "sizes": [
+                "S",
+                "M",
+                "L",
+                "XL",
+                "XXL"
+            ],
+            "sold_out": [],
+            "image": "",
+            "image_type": "image",
+            "sort_order": 1
+        },
+        {
+            "id": "p-telemetry-tee",
+            "name": "Telemetry Heavy Box Tee",
+            "sku": "NNR-TLM-003",
+            "category": "TEES",
+            "price": 62,
+            "badge": "CORE",
+            "material": "280GSM COMBED COTTON",
+            "fit": "BOXY / CROPPED LENGTH",
+            "art": "telemetry",
+            "description": "Heavyweight box tee with a screen-printed data schematic on the chest. Garment washed for a broken-in feel from day one.",
+            "sizes": [
+                "S",
+                "M",
+                "L",
+                "XL",
+                "XXL"
+            ],
+            "sold_out": [
+                "S"
+            ],
+            "image": "",
+            "image_type": "image",
+            "sort_order": 2
+        },
+        {
+            "id": "p-pitcrew-vest",
+            "name": "99 Pit-Crew Utility Vest",
+            "sku": "NNR-PCV-004",
+            "category": "ACCESSORIES",
+            "price": 118,
+            "badge": "LIMITED",
+            "material": "300GSM CANVAS RIPSTOP",
+            "fit": "RELAXED / LAYERING",
+            "art": "utility",
+            "description": "Utility vest with six pockets, webbing loops and a reflective back hit. Engineered for the pit lane and the street.",
+            "sizes": [
+                "M",
+                "L",
+                "XL",
+                "XXL"
+            ],
+            "sold_out": [
+                "XXL"
+            ],
+            "image": "",
+            "image_type": "image",
+            "sort_order": 3
+        },
+        {
+            "id": "p-schematic-longsleeve",
+            "name": "Circuit Schematic Longsleeve",
+            "sku": "NNR-CSL-005",
+            "category": "TEES",
+            "price": 78,
+            "badge": "",
+            "material": "240GSM RINGSPUN COTTON",
+            "fit": "REGULAR / TRUE TO SIZE",
+            "art": "schematic",
+            "description": "Longsleeve tee covered in a technical circuit schematic. Ribbed cuffs and a reflective starter graphic at the sleeve.",
+            "sizes": [
+                "S",
+                "M",
+                "L",
+                "XL",
+                "XXL"
+            ],
+            "sold_out": [],
+            "image": "",
+            "image_type": "image",
+            "sort_order": 4
+        },
+        {
+            "id": "p-balaclava",
+            "name": "Thermal Riding Balaclava",
+            "sku": "NNR-THB-006",
+            "category": "ACCESSORIES",
+            "price": 48,
+            "badge": "CORE",
+            "material": "180GSM THERMAL FLEECE",
+            "fit": "ONE SIZE",
+            "art": "balaclava",
+            "description": "Full-coverage thermal balaclava with flatlock seams and a reflective forehead band. Fits under any helmet.",
+            "sizes": [
+                "ONE SIZE"
+            ],
+            "sold_out": [],
+            "image": "",
+            "image_type": "image",
+            "sort_order": 5
+        },
+        {
+            "id": "p-carabiner",
+            "name": "NNR Metal Carabiner Keytag",
+            "sku": "NNR-MCK-007",
+            "category": "ACCESSORIES",
+            "price": 24,
+            "badge": "",
+            "material": "ANODIZED ALUMINUM",
+            "fit": "ONE SIZE",
+            "art": "carabiner",
+            "description": "Die-cast metal carabiner keytag with a matte black finish and laser-etched 99 logo. A tiny piece of the track.",
+            "sizes": [
+                "ONE SIZE"
+            ],
+            "sold_out": [],
+            "image": "",
+            "image_type": "image",
+            "sort_order": 6
+        },
+        {
+            "id": "p-phantom-zip",
+            "name": "Phantom Zip Hoodie",
+            "sku": "NNR-PZH-008",
+            "category": "HOODIES",
+            "price": 148,
+            "badge": "LOW STOCK",
+            "material": "500GSM HEAVYWEIGHT FLEECE",
+            "fit": "RELAXED / TRUE TO SIZE",
+            "art": "phantom",
+            "description": "Full-zip heavyweight hoodie with a matte silicone NNR plaque and reflective tape down the sleeves. The quiet one.",
+            "sizes": [
+                "S",
+                "M",
+                "L",
+                "XL",
+                "XXL"
+            ],
+            "sold_out": [],
+            "image": "",
+            "image_type": "image",
+            "sort_order": 7
+        }
+    ],
+    "lookbook": [
+        {
+            "id": "lb-01",
+            "title": "NIGHT SHIFT",
+            "caption": "01 // Reflective testing, 02:14am, industrial district.",
+            "media_type": "image",
+            "media_path": "uploads/media/1b25e4d6aa4a1ed0a206.jpg",
+            "art": "look-1",
+            "sort_order": 0
+        },
+        {
+            "id": "lb-02",
+            "title": "APEX LINE",
+            "caption": "02 // Pre-dawn warm up laps. Track jacket in technical twill.",
+            "media_type": "image",
+            "media_path": "uploads/media/e1d366c00d4ec434cfc7.jpg",
+            "art": "look-2",
+            "sort_order": 1
+        },
+        {
+            "id": "lb-03",
+            "title": "PIT CREW",
+            "caption": "03 // Utility vest loaded and ready for the window.",
+            "media_type": "image",
+            "media_path": "uploads/media/98795ee271d6c8a0438f.jpg",
+            "art": "look-3",
+            "sort_order": 2
+        },
+        {
+            "id": "lb-04",
+            "title": "TELEMETRY",
+            "caption": "04 // Data never lies. Heavy box tee, full-send fit.",
+            "media_type": "image",
+            "media_path": "uploads/media/a2f15001d45a73a504b3.jpg",
+            "art": "look-4",
+            "sort_order": 3
+        },
+        {
+            "id": "lb-ced73e4d23c1",
+            "sort_order": 4,
+            "title": "UNTITLED",
+            "caption": "",
+            "art": "look-1",
+            "media_path": "uploads/media/90ce621507047d55a37f.jpg",
+            "media_type": "image"
+        }
+    ],
+    "subscribers": [],
+    "updated_at": "2026-12-01T18:52:18+00:00",
+    "easyparcel": {
+        "enabled": true,
+        "client_id": "d1e40937-e0b4-4603-bff9-c0a87469c89f",
+        "client_secret": "690e8e58-71be-4acf-a372-6aab941882ed",
+        "redirect_uri": "http://localhost:8000/ep-callback.php",
+        "access_token": "eyJhbGciOiJIUzI1NiJ9.eyJhcHAiOnsiY2xpZW50X2lkIjoiZDFlNDA5MzctZTBiNC00NjAzLWJmZjktYzBhODc0NjljODlmIn0sInVzZXIiOnsiaWQiOiJjZDU5YzE4Yjc0ZTdlOGU3OWVmYjM5NjVjN2Q1MDg1MUZkZXJPUkFqVlRLdDc0SmhkZjl1ZWc9PSIsImVhc3lfYWNjb3VudF9pZCI6ImMyZTM3MjUzLWQ1NDctNGMxMC05NDJiLWVhMjQ1NDM2NGZkNSIsImFjY291bnRfaWQiOiIxMTAwNTQwNyJ9LCJhY2NvdW50X2FwcF91dWlkIjoiYmY1NGZlMmQtZDAyMi00ZDQ2LWFmYjgtOTFkZjFhYmVkOTBhIiwiaWF0IjoxNzk2MTQxOTA4LCJpc3MiOiJlYXN5cGFyY2VsIiwiYXVkIjoiZWFzeXBhcmNlbCIsImV4cCI6MTc5NjE3NzkwOH0.GJMZjaRSuBtKR22JhF2iJU4UdcyTQJFlozyfsEGPVMg",
+        "refresh_token": "ead95520c1797f3b0119d5acddd23e6abc3fc76290563e2468f34d7e1ed9c41a",
+        "token_expires_at": 1796177848,
+        "refresh_token_expires_at": 1827699508,
+        "quickform_uuid": "156a97b3-9e9b-47f2-ae5f-7c266dec9065",
+        "quickform_url": "https://go.easyparcel.com/MOZFrR",
+        "form": {
+            "name": "Ninetynine Racing",
+            "logo": "https://oss-live.easyparcel.com/quickform/store/logo/2026-10/77b1b451-0110-41fa-891c-452041b4c9f4.jpg",
+            "tng_qr": "https://oss-live.easyparcel.com/quickform/qr-payment-option/2026-11/156a97b3-9e9b-47f2-ae5f-7c266dec9065/tng_qr.jpg",
+            "duitnow_qr": "https://oss-live.easyparcel.com/quickform/qr-payment-option/2026-11/156a97b3-9e9b-47f2-ae5f-7c266dec9065/duitnow_qr.jpg",
+            "success_message": "Thank you for shopping with us!\r\n\r\nYour order has been placed successfully. Please check your email for your receipt and next steps. For any assistance, our support team is always available to help through our standard contact methods."
+        },
+        "ssl_verify": false,
+        "sender": {
+            "name": "ninetynine racing",
+            "company": "NINETYNINERACING",
+            "phone_number": "01111253477",
+            "email": "ninetynineracing.co@gmail.com",
+            "address_1": "E-1-19, Pangsapuri Rampai Idaman",
+            "address_2": "Damansara Damai",
+            "city": "Petaling Jaya",
+            "state": "Selangor",
+            "postcode": "47830",
+            "country_code": "MY"
+        },
+        "parcel": {
+            "weight": 0.5,
+            "length": 30,
+            "width": 25,
+            "height": 10
+        },
+        "collect_date_offset": 1
+    }
+}

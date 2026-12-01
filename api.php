@@ -1,0 +1,973 @@
+<?php
+/**
+ * NINETYNINERACING — REST-style JSON + multipart endpoint.
+ */
+require_once __DIR__ . '/includes/config.php'; // session_start() runs here, before any output.
+require_once __DIR__ . '/includes/storage.php';
+require_once __DIR__ . '/includes/easyparcel.php';
+require_once __DIR__ . '/includes/pdf.php';
+
+$action = $_POST['action'] ?? $_GET['action'] ?? '';
+
+/* ---------------- EasyParcel on-site checkout helpers ---------------- */
+function ep_cart_subtotal(): float
+{
+    $sum = 0.0;
+    foreach (($_SESSION['cart'] ?? []) as $item) {
+        $sum += (float)($item['price'] ?? 0) * (int)($item['qty'] ?? 0);
+    }
+    return round($sum, 2);
+}
+
+/** Build the Open API `item` array from the PHP session cart (server-side prices). */
+function ep_cart_items(array $settings): array
+{
+    $parcel = $settings['parcel'];
+    $units = 0;
+    foreach (($_SESSION['cart'] ?? []) as $item) {
+        $units += (int)($item['qty'] ?? 0);
+    }
+    $units = max(1, $units);
+    $weight = round(max(0.01, (float)($parcel['weight'] ?? 0.5)) / $units, 3);
+
+    $items = [];
+    foreach (($_SESSION['cart'] ?? []) as $item) {
+        $content = trim((string)($item['sku'] ?? '') . ' ' . (string)($item['name'] ?? 'NNR APPAREL'));
+        $items[] = [
+            'content' => mb_substr($content, 0, 80),
+            'weight' => $weight,
+            'height' => (float)($parcel['height'] ?? 10),
+            'length' => (float)($parcel['length'] ?? 30),
+            'width' => (float)($parcel['width'] ?? 25),
+            'currency_code' => 'MYR',
+            'value' => round((float)($item['price'] ?? 0), 2),
+            'quantity' => (int)($item['qty'] ?? 1),
+        ];
+    }
+    return $items;
+}
+
+/**
+ * Validate + sanitise the receiver form. Never trust posted values directly.
+ * @return array{0:?array,1:string} [fields, error]
+ */
+function ep_validate_delivery(array $src): array
+{
+    $name = trim(mb_substr((string)($src['receiver_name'] ?? ''), 0, 100));
+    if (mb_strlen($name) < 2) return [null, 'INVALID_NAME'];
+
+    $phone = preg_replace('/[^0-9]/', '', (string)($src['receiver_phone'] ?? ''));
+    if (strlen($phone) < 7 || strlen($phone) > 14) return [null, 'INVALID_PHONE'];
+
+    $email = trim(mb_substr((string)($src['receiver_email'] ?? ''), 0, 150));
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return [null, 'INVALID_EMAIL'];
+
+    $addr1 = trim(mb_substr((string)($src['receiver_addr1'] ?? ''), 0, 150));
+    if (mb_strlen($addr1) < 3) return [null, 'INVALID_ADDRESS'];
+    $addr2 = trim(mb_substr((string)($src['receiver_addr2'] ?? ''), 0, 150));
+
+    $city = trim(mb_substr((string)($src['receiver_city'] ?? ''), 0, 80));
+    if (mb_strlen($city) < 2) return [null, 'INVALID_CITY'];
+
+    $stateInput = trim(mb_substr((string)($src['receiver_state'] ?? ''), 0, 60));
+    $state = '';
+    foreach (ep_malaysian_states() as $candidate) {
+        if (strcasecmp($candidate, $stateInput) === 0) { $state = $candidate; break; }
+    }
+    if ($state === '') return [null, 'INVALID_STATE'];
+
+    $code = trim((string)($src['receiver_postcode'] ?? ''));
+    if (!preg_match('/^[0-9]{4,5}$/', $code)) return [null, 'INVALID_POSTCODE'];
+
+    return [[
+        'receiver' => [
+            'name' => $name,
+            'company' => trim(mb_substr((string)($src['receiver_company'] ?? ''), 0, 60)),
+            'phone_number_country_code' => 'MY',
+            'phone_number' => $phone,
+            'email' => $email,
+            'address_1' => $addr1,
+            'address_2' => $addr2,
+            'postcode' => $code,
+            'city' => $city,
+            'subdivision_code' => ep_state_code($state),
+            'country_code' => 'MY',
+        ],
+        'name' => $name,
+        'phone' => $phone,
+        'email' => $email,
+        'state' => $state,
+        'postcode' => $code,
+    ], ''];
+}
+
+function ep_collection_date(array $settings): string
+{
+    $offset = max(0, min(14, (int)($settings['collect_date_offset'] ?? 1)));
+    return date('Y-m-d', strtotime('+' . $offset . ' day'));
+}
+
+/** Save the uploaded payment receipt (base64 data URL) and return its path. */
+function ep_payment_proof(array $src): array
+{
+    $data = trim((string)($src['payment_proof_base64'] ?? ''));
+    if ($data === '') return ['', 'NO_PROOF'];
+    if (!preg_match('~^data:image/(png|jpeg|webp);base64,(.+)$~s', $data, $m)) {
+        return ['', 'INVALID_PROOF'];
+    }
+    $binary = base64_decode($m[2], true);
+    if ($binary === false || strlen($binary) < 100 || strlen($binary) > 4 * 1024 * 1024) {
+        return ['', 'PROOF_TOO_LARGE'];
+    }
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $finfo->buffer($binary);
+    $allowed = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/webp' => 'webp'];
+    if (!isset($allowed[$mime])) return ['', 'INVALID_PROOF'];
+
+    $dir = UPLOAD_PATH . DIRECTORY_SEPARATOR . 'proofs';
+    if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) return ['', 'PROOF_DIR_ERROR'];
+    $filename = bin2hex(random_bytes(12)) . '.' . $allowed[$mime];
+    $path = $dir . DIRECTORY_SEPARATOR . $filename;
+    if (file_put_contents($path, $binary) === false) return ['', 'PROOF_SAVE_FAILED'];
+    @chmod($path, 0644);
+    return ['uploads/proofs/' . $filename, ''];
+}
+
+/** Sender object shared by rate quotes and order submission. */
+function ep_sender(array $settings): array
+{
+    $sender = $settings['sender'];
+    // Self-heal: if pickup phone/address was never filled in, use the
+    // connected EasyParcel account's default pickup address.
+    if (trim((string)($sender['phone_number'] ?? '')) === '' || trim((string)($sender['address_1'] ?? '')) === '') {
+        $pickup = ep_account_pickup($settings);
+        if (!empty($pickup)) $sender = array_merge($sender, $pickup);
+    }
+    return [
+        'name' => (string)($sender['name'] ?? 'NINETYNINERACING'),
+        'company' => (string)($sender['company'] ?? 'NINETYNINERACING'),
+        'phone_number_country_code' => 'MY',
+        'phone_number' => preg_replace('/[^0-9]/', '', (string)($sender['phone_number'] ?? '')),
+        'email' => (string)($sender['email'] ?? ''),
+        'address_1' => (string)($sender['address_1'] ?? ''),
+        'address_2' => (string)($sender['address_2'] ?? ''),
+        'postcode' => (string)($sender['postcode'] ?? ''),
+        'city' => (string)($sender['city'] ?? ''),
+        'subdivision_code' => ep_state_code((string)($sender['state'] ?? '')),
+        'country_code' => 'MY',
+    ];
+}
+
+/* ---------------- Public: live EasyParcel courier rates ---------------- */
+if ($action === 'ep_rates') {
+    require_post();
+    if (!csrf_valid()) json_response(['ok' => false, 'error' => 'INVALID_CSRF'], 403);
+    if (empty($_SESSION['cart'])) json_response(['ok' => false, 'error' => 'EMPTY_CART'], 400);
+
+    $settings = ep_settings();
+    if (!ep_configured($settings)) json_response(['ok' => false, 'error' => 'NOT_CONFIGURED'], 403);
+
+    [$delivery, $error] = ep_validate_delivery($_POST);
+    if ($error !== '') json_response(['ok' => false, 'error' => $error], 400);
+
+    $sender = ep_sender($settings);
+    if ($sender['postcode'] === '') json_response(['ok' => false, 'error' => 'SENDER_NOT_CONFIGURED'], 400);
+
+    $token = ep_access_token($settings);
+    if (!$token['ok']) json_response(['ok' => false, 'error' => $token['error']], 401);
+
+    $parcel = $settings['parcel'];
+    $payload = [
+        'api_rate_on' => true,
+        'shipment' => [[
+            'sender' => [
+                'postcode' => $sender['postcode'],
+                'subdivision_code' => $sender['subdivision_code'],
+                'country' => 'MY',
+            ],
+            'receiver' => [
+                'postcode' => $delivery['receiver']['postcode'],
+                'subdivision_code' => $delivery['receiver']['subdivision_code'],
+                'country' => 'MY',
+            ],
+            'parcel_value' => ep_cart_subtotal(),
+            'weight' => max(0.01, min(50, (float)($parcel['weight'] ?? 0.5))),
+            'width' => max(1, min(200, (float)($parcel['width'] ?? 25))),
+            'length' => max(1, min(200, (float)($parcel['length'] ?? 30))),
+            'height' => max(1, min(200, (float)($parcel['height'] ?? 10))),
+        ]],
+    ];
+
+    $response = ep_api('shipment/quotations', $payload, $token['token']);
+    if (!$response['ok']) {
+        json_response(['ok' => false, 'error' => 'EASYPARCEL_ERROR', 'detail' => $response['error']], 502);
+    }
+    json_response([
+        'ok' => true,
+        'rates' => ep_normalize_rates($response['data']),
+        'currency' => 'MYR',
+    ]);
+}
+
+/* ---------------- Public: place the EasyParcel order ---------------- */
+if ($action === 'ep_place_order') {
+    require_post();
+    if (!csrf_valid()) json_response(['ok' => false, 'error' => 'INVALID_CSRF'], 403);
+    if (empty($_SESSION['cart'])) json_response(['ok' => false, 'error' => 'EMPTY_CART'], 400);
+
+    $settings = ep_settings();
+    if (!ep_configured($settings)) json_response(['ok' => false, 'error' => 'NOT_CONFIGURED'], 403);
+
+    [$delivery, $error] = ep_validate_delivery($_POST);
+    if ($error !== '') json_response(['ok' => false, 'error' => $error], 400);
+
+    $serviceId = strtoupper(preg_replace('/[^A-Za-z0-9_-]/', '', (string)($_POST['service_id'] ?? '')));
+    if ($serviceId === '' || strlen($serviceId) > 20) json_response(['ok' => false, 'error' => 'INVALID_SERVICE'], 400);
+
+    $paymentMethod = (string)($_POST['payment_method'] ?? '');
+    if (!in_array($paymentMethod, ['tng_qr', 'duitnow_qr'], true)) {
+        json_response(['ok' => false, 'error' => 'INVALID_PAYMENT_METHOD'], 400);
+    }
+    [$proofPath, $proofError] = ep_payment_proof($_POST);
+    if ($proofError !== '') json_response(['ok' => false, 'error' => $proofError], 400);
+
+    $sender = ep_sender($settings);
+    if ($sender['postcode'] === '') json_response(['ok' => false, 'error' => 'SENDER_NOT_CONFIGURED'], 400);
+
+    $token = ep_access_token($settings);
+    if (!$token['ok']) json_response(['ok' => false, 'error' => $token['error']], 401);
+
+    // Same key until success so a retry cannot double-book the parcel.
+    if (empty($_SESSION['ep_idempotency_key'])) {
+        $_SESSION['ep_idempotency_key'] = sprintf(
+            '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
+            random_int(0, 0xffff), random_int(0, 0xffff),
+            random_int(0, 0xffff), random_int(0, 0x0fff) | 0x4000,
+            random_int(0, 0x3fff) | 0x8000,
+            random_int(0, 0xffff), random_int(0, 0xffff), random_int(0, 0xffff)
+        );
+    }
+
+    $reference = 'NNR-' . strtoupper(bin2hex(random_bytes(3)));
+    $subtotal = ep_cart_subtotal();
+    $parcel = $settings['parcel'];
+
+    $payload = ['shipment' => [[
+        'reference' => $reference,
+        'customer_reference_no' => $reference . ' | ' . strtoupper($paymentMethod) . ' | PAID',
+        'service_id' => $serviceId,
+        'collection_date' => ep_collection_date($settings),
+        'weight' => max(0.01, min(50, (float)($parcel['weight'] ?? 0.5))),
+        'height' => max(1, min(200, (float)($parcel['height'] ?? 10))),
+        'length' => max(1, min(200, (float)($parcel['length'] ?? 30))),
+        'width' => max(1, min(200, (float)($parcel['width'] ?? 25))),
+        'item' => ep_cart_items($settings),
+        'sender' => $sender,
+        'receiver' => $delivery['receiver'],
+        'feature' => [
+            'sms_tracking' => true,
+            'email_tracking' => true,
+            'whatsapp_tracking' => false,
+        ],
+    ]]];
+
+    $response = ep_api('shipment/submit_orders', $payload, $token['token'], $_SESSION['ep_idempotency_key']);
+    if (!$response['ok']) {
+        json_response(['ok' => false, 'error' => 'EASYPARCEL_ERROR', 'detail' => $response['error']], 502);
+    }
+
+    $order = ep_normalize_order($response['data']);
+    if (!$order['success']) {
+        json_response([
+            'ok' => false,
+            'error' => 'ORDER_FAILED',
+            'detail' => $order['remarks'] !== '' ? $order['remarks'] : 'EASYPARCEL_REJECTED_THE_ORDER',
+        ], 502);
+    }
+
+    $_SESSION['ep_last_order'] = array_merge($order, [
+        'reference' => $reference,
+        'subtotal' => $subtotal,
+        'items' => array_values($_SESSION['cart']),
+        'recipient' => $delivery['name'],
+        'payment_method' => $paymentMethod,
+        'proof' => $proofPath,
+        'created_at' => date('c'),
+    ]);
+    unset($_SESSION['ep_idempotency_key'], $_SESSION['cart']);
+    json_response(['ok' => true, 'order' => $_SESSION['ep_last_order']]);
+}
+
+/* ---------------- Public: dismiss confirmation after a new order ---------------- */
+if ($action === 'ep_clear_confirmation') {
+    unset($_SESSION['ep_last_order']);
+    json_response(['ok' => true]);
+}
+
+/* ---------------- Public: download the order receipt as PDF ---------------- */
+if ($action === 'ep_receipt_pdf') {
+    $order = $_SESSION['ep_last_order'] ?? null;
+    if (!is_array($order)) json_response(['ok' => false, 'error' => 'NO_RECEIPT'], 404);
+
+    $store = read_store();
+    $accent = NnrPdf::hexColor((string)($store['theme']['accent_color'] ?? '#E10600'));
+    $settings = ep_settings($store);
+    $form = ep_quickform_config($settings);
+    $pdf = new NnrPdf();
+    $pdf->addPage();
+
+    $dark = [0.035, 0.035, 0.035];
+    $ink = [0.10, 0.10, 0.10];
+    $muted = [0.42, 0.42, 0.45];
+    $rule = [0.78, 0.78, 0.78];
+    $light = [0.96, 0.96, 0.96];
+
+    $pdf->rect(0, 0, 595.28, 118, $dark);
+    $pdf->rect(0, 118, 595.28, 5, $accent);
+    $pdf->polygon([[500, 118], [595, 118], [595, 126], [488, 126]], $accent);
+    $pdf->text(48, 52, '99racing', 38, true, $light);
+    $pdf->line(320, 24, 320, 96, $light, 1.5);
+    $pdf->text(350, 58, 'ORDER RECEIPT', 17, true, $light);
+    $pdf->text(350, 82, 'NINETYNINERACING / EASYPARCEL', 8, true, [0.58, 0.58, 0.61]);
+
+    $y = 150.0;
+    $row = function (string $label, string $value) use ($pdf, &$y, $ink): void {
+        $lines = NnrPdf::wrap($value, 62);
+        $pdf->text(48, $y, strtoupper($label), 9, true, $ink);
+        foreach ($lines as $i => $line) {
+            $pdf->text(210, $y + $i * 13, $line, 10, true, $ink);
+        }
+        $y += max(24, 13 * count($lines) + 10);
+    };
+    $section = function (string $title) use ($pdf, &$y, $accent, $rule): void {
+        $pdf->text(48, $y, strtoupper($title), 15, true, $accent, true);
+        $pdf->line(48, $y + 19, 547, $y + 19, $rule, 1);
+        $y += 34;
+    };
+
+    $section('BOOKING DETAILS');
+    $row('EasyParcel Order', (string)($order['order_number'] ?? '-'));
+    $row('Store Reference', (string)($order['reference'] ?? '-'));
+    $row('Shipment Number', (string)($order['shipment_number'] ?? '-'));
+    $row('Tracking / AWB', (string)($order['parcel_number'] ?? '-'));
+    $row('Courier', (string)($order['courier'] ?? '-'));
+    $row('Order Date', (string)($order['created_at'] ?? '-'));
+    $row('Paid Via', strtoupper(str_replace('_', ' ', (string)($order['payment_method'] ?? '-'))));
+
+    $section('DELIVERY');
+    $row('Recipient', (string)($order['recipient'] ?? '-'));
+
+    $section('ITEMS');
+    $pdf->text(48, $y, 'ITEM / SKU', 9, true, $muted);
+    $pdf->text(360, $y, 'QTY', 9, true, $muted);
+    $pdf->text(450, $y, 'AMOUNT', 9, true, $muted);
+    $y += 9;
+    $pdf->line(48, $y, 547, $y, $muted, 1);
+    $y += 20;
+    foreach (($order['items'] ?? []) as $item) {
+        if ($y > 620) break;
+        $qty = (int)($item['qty'] ?? 1);
+        $amount = (float)($item['price'] ?? 0) * $qty;
+        $pdf->text(48, $y, mb_substr((string)($item['name'] ?? 'ITEM'), 0, 52), 10, true, $ink);
+        $pdf->text(48, $y + 14, (string)($item['sku'] ?? '') . ' / SIZE ' . (string)($item['size'] ?? '-'), 8, false, $muted);
+        $pdf->text(360, $y, (string)$qty, 10, true, $ink);
+        $pdf->text(450, $y, 'RM ' . number_format($amount, 2), 10, true, $ink);
+        $y += 38;
+    }
+
+    $section('PAYMENT SUMMARY');
+    $subtotal = (float)($order['subtotal'] ?? 0);
+    $shipping = (float)($order['price'] ?? 0);
+    $total = $subtotal + $shipping;
+    $pdf->text(48, $y, 'ITEMS SUBTOTAL', 10, true, $ink);
+    $pdf->text(500, $y, 'RM ' . number_format($subtotal, 2), 10, true, $ink);
+    $y += 27;
+    $pdf->text(48, $y, 'SHIPPING (EASYPARCEL)', 10, true, $ink);
+    $pdf->text(500, $y, 'RM ' . number_format($shipping, 2), 10, true, $ink);
+    $y += 38;
+
+    $pdf->rect(350, $y - 10, 197, 46, $accent);
+    $pdf->polygon([[350, $y - 10], [365, $y - 10], [350, $y + 36]], $dark);
+    $pdf->text(48, $y + 9, 'TOTAL PAID', 16, true, $ink);
+    $pdf->text(402, $y + 10, 'RM ' . number_format($total, 2), 18, true, $light);
+
+    if ($y > 650) { $pdf->addPage(); $y = 60; }
+    $section('ORDER MESSAGE');
+    foreach (NnrPdf::wrap((string)($form['success_message'] ?? ''), 82) as $line) {
+        if ($y > 745) break;
+        $pdf->text(48, $y, $line, 9.5, false, $ink);
+        $y += 15;
+    }
+    if (!empty($order['proof'])) {
+        $y += 8;
+        $pdf->text(48, $y, 'Payment proof: ' . (string)$order['proof'], 8, false, $muted);
+    }
+
+    $pdf->line(48, 785, 547, 785, $rule, 1);
+    $pdf->text(48, 806, 'NINETYNINERACING', 9, true, $ink);
+    $pdf->text(48, 821, 'TIKTOK  INSTAGRAM  YOUTUBE  TELEGRAM', 8, true, $ink);
+    $pdf->text(350, 802, 'THANK YOU', 25, true, $ink, true);
+    $pdf->line(350, 818, 547, 818, $accent, 3);
+
+    $filename = 'NNR-Receipt-' . preg_replace('/[^A-Za-z0-9_-]/', '', (string)($order['reference'] ?? 'order')) . '.pdf';
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Cache-Control: no-store');
+    echo $pdf->output();
+    exit;
+}
+
+/* ---------------- Public: subscribe ---------------- */
+if ($action === 'subscribe') {
+    require_post();
+    if (!csrf_valid()) json_response(['ok' => false, 'error' => 'INVALID_CSRF'], 403);
+    $contact = trim((string)($_POST['contact'] ?? ''));
+    if ($contact === '' || strlen($contact) > 200) json_response(['ok' => false, 'error' => 'INVALID_CONTACT'], 400);
+    $store = read_store();
+    if (!isset($store['subscribers']) || !is_array($store['subscribers'])) $store['subscribers'] = [];
+    foreach ($store['subscribers'] as $s) {
+        if (($s['contact'] ?? '') === $contact) json_response(['ok' => true, 'message' => 'ALREADY_SUBSCRIBED']);
+    }
+    $store['subscribers'][] = ['contact' => $contact, 'created_at' => date('c')];
+    save_store_or_fail($store);
+}
+
+/* ---------------- Public: cart mutations ---------------- */
+if (in_array($action, ['cart_add', 'cart_update', 'cart_remove', 'checkout'], true)) {
+    require_post();
+    if (!csrf_valid()) json_response(['ok' => false, 'error' => 'INVALID_CSRF'], 403);
+    if (!isset($_SESSION['cart']) || !is_array($_SESSION['cart'])) $_SESSION['cart'] = [];
+
+    if ($action === 'cart_add') {
+        // A new shopping session starts a fresh checkout, not the old receipt.
+        unset($_SESSION['ep_last_order']);
+        $store = read_store();
+        $id = (string)($_POST['id'] ?? '');
+        $size = (string)($_POST['size'] ?? '');
+        $qty = max(1, min(20, (int)($_POST['qty'] ?? 1)));
+        $product = find_product($store, $id);
+        if (!$product) json_response(['ok' => false, 'error' => 'PRODUCT_NOT_FOUND'], 404);
+        if ($size === '' || !in_array($size, $product['sizes'] ?? [], true)) json_response(['ok' => false, 'error' => 'INVALID_SIZE'], 400);
+        if (in_array($size, $product['sold_out'] ?? [], true)) json_response(['ok' => false, 'error' => 'SIZE_SOLD_OUT'], 400);
+        $key = $id . '|' . $size;
+        if (isset($_SESSION['cart'][$key])) {
+            $_SESSION['cart'][$key]['qty'] = min(20, $_SESSION['cart'][$key]['qty'] + $qty);
+        } else {
+            $_SESSION['cart'][$key] = [
+                'key' => $key, 'id' => $id, 'size' => $size, 'qty' => $qty,
+                'name' => $product['name'], 'sku' => $product['sku'],
+                'price' => $product['price'], 'image' => $product['image'] ?? '',
+            ];
+        }
+        json_response(['ok' => true, 'cart' => array_values($_SESSION['cart'])]);
+    }
+
+    if ($action === 'cart_update') {
+        $key = (string)($_POST['key'] ?? '');
+        $act = (string)($_POST['act'] ?? '');
+        if (!isset($_SESSION['cart'][$key])) json_response(['ok' => false, 'error' => 'NOT_IN_CART'], 404);
+        if ($act === 'inc') $_SESSION['cart'][$key]['qty'] = min(20, $_SESSION['cart'][$key]['qty'] + 1);
+        elseif ($act === 'dec') {
+            $_SESSION['cart'][$key]['qty']--;
+            if ($_SESSION['cart'][$key]['qty'] < 1) unset($_SESSION['cart'][$key]);
+        }
+        json_response(['ok' => true, 'cart' => array_values($_SESSION['cart'])]);
+    }
+
+    if ($action === 'cart_remove') {
+        unset($_SESSION['cart'][(string)($_POST['key'] ?? '')]);
+        json_response(['ok' => true, 'cart' => array_values($_SESSION['cart'])]);
+    }
+
+    if ($action === 'checkout') {
+        if (empty($_SESSION['cart'])) json_response(['ok' => false, 'error' => 'EMPTY_CART'], 400);
+        $order = 'NNR-' . strtoupper(bin2hex(random_bytes(2)));
+        $_SESSION['cart'] = [];
+        json_response(['ok' => true, 'order' => 'ORDER #' . $order . ' CONFIRMED']);
+    }
+}
+
+/* ---------------- Admin auth ---------------- */
+if ($action === 'login') {
+    require_post();
+    if (!csrf_valid()) json_response(['ok' => false, 'error' => 'INVALID_CSRF'], 403);
+    $pin = trim((string)($_POST['pin'] ?? ''));
+    if ($pin === '') json_response(['ok' => false, 'error' => 'EMPTY_PIN'], 400);
+    if (!verify_pin($pin)) json_response(['ok' => false, 'error' => 'INVALID_PIN'], 401);
+    $_SESSION['admin_logged_in'] = true;
+    json_response(['ok' => true, 'redirect' => 'admin.php']);
+}
+if ($action === 'logout') {
+    $_SESSION['admin_logged_in'] = false;
+    json_response(['ok' => true]);
+}
+
+/* ---------------- Everything below requires admin ---------------- */
+require_admin();
+require_post();
+if (!csrf_valid()) json_response(['ok' => false, 'error' => 'INVALID_CSRF'], 403);
+
+/**
+ * Validate and store an uploaded file. Returns [relativePath|null, error|null].
+ */
+function handle_upload(string $field, string $dir): array
+{
+    if (!isset($_FILES[$field]) || $_FILES[$field]['error'] === UPLOAD_ERR_NO_FILE) {
+        return [null, null];
+    }
+    $file = $_FILES[$field];
+    if ($file['error'] !== UPLOAD_ERR_OK) return [null, 'UPLOAD_ERROR'];
+    if (!is_uploaded_file($file['tmp_name'])) return [null, 'INVALID_UPLOAD'];
+
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $finfo->file($file['tmp_name']);
+    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+
+    $allowed = [
+        'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg',
+        'png' => 'image/png', 'webp' => 'image/webp',
+        'mp4' => 'video/mp4', 'webm' => 'video/webm',
+    ];
+    if (!isset($allowed[$ext]) || $allowed[$ext] !== $mime) {
+        return [null, 'UNSUPPORTED_FILE_TYPE'];
+    }
+    if ($file['size'] > 40 * 1024 * 1024) return [null, 'FILE_TOO_LARGE'];
+
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $name = bin2hex(random_bytes(10)) . '.' . $ext;
+    $dest = $dir . DIRECTORY_SEPARATOR . $name;
+    if (!@mkdir($dir, 0775, true) && !is_dir($dir)) return [null, 'UPLOAD_DIR_ERROR'];
+    if (!move_uploaded_file($file['tmp_name'], $dest)) return [null, 'MOVE_FAILED'];
+    @chmod($dest, 0644);
+    $relative = relative_upload($dest);
+    clearstatcache(true, $dest);
+    if (!is_file($dest) || filesize($dest) === 0) {
+        @unlink($dest);
+        return [null, 'UPLOAD_VERIFY_FAILED'];
+    }
+    return [$relative, null];
+}
+
+/** True when a stored relative path points at an actual uploaded file. */
+function media_file_exists(string $path): bool
+{
+    if ($path === '' || preg_match('~^https?://~i', $path)) return true; // external URLs are valid media
+    if (strpos($path, '..') !== false || strpos($path, 'uploads/') !== 0) return false;
+    $full = ROOT_PATH . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
+    return is_file($full) && filesize($full) > 0;
+}
+
+/** Detect video media from a path or URL extension. */
+function is_video_path(string $path): bool
+{
+    return (bool)preg_match('~\.(mp4|webm)(\?|$)~i', $path);
+}
+
+/** Delete an uploaded file if it lives inside our uploads directory. */
+function delete_upload(string $path): void
+{
+    if ($path === '' || strpos($path, 'uploads/') !== 0) return;
+    if (strpos($path, '..') !== false) return;
+    $full = ROOT_PATH . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
+    if (is_file($full)) @unlink($full);
+}
+
+/** Normalize a sanitized string field. */
+function field(string $key, int $max = 500): string
+{
+    return trim(mb_substr((string)($_POST[$key] ?? ''), 0, $max));
+}
+
+/** Persist the store and only report success after disk verification. */
+function save_store_or_fail(array $store, array $extra = []): void
+{
+    if (!write_store($store)) {
+        json_response(['ok' => false, 'error' => 'SAVE_FAILED', 'detail' => store_last_error()], 500);
+    }
+    json_response(array_merge(['ok' => true], $extra));
+}
+
+/** Remove a just-uploaded file when the accompanying store write failed. */
+function rollback_upload(?string $path): void
+{
+    if ($path) delete_upload($path);
+}
+
+/* ---------------- Theme & settings ---------------- */
+if ($action === 'theme_save') {
+    $store = read_store();
+    $accent = field('accent_color', 20);
+    if (!preg_match('/^#[0-9a-f]{6}$/i', $accent)) $accent = '#E10600';
+    $intensity = field('scroll_intensity', 20);
+    if (!in_array($intensity, ['full', 'subtle', 'minimal'], true)) $intensity = 'full';
+    $lerp = (float)($_POST['scroll_lerp'] ?? 0.1);
+    $lerp = max(0.05, min(0.25, $lerp));
+
+    $store['theme'] = [
+        'accent_color' => $accent,
+        'accent_contrast' => compute_contrast($accent),
+        'scroll_intensity' => $intensity,
+        'scroll_lerp' => $lerp,
+        'announcement' => field('announcement', 300) ?: 'NINETYNINERACING // DROP 01 AVAILABLE NOW',
+    ];
+    $store['shipping_threshold'] = max(0, min(10000, (float)($_POST['shipping_threshold'] ?? 150)));
+
+    $hero = $store['hero'];
+    $hero['headline'] = field('hero_headline', 300);
+    $hero['subheadline'] = field('hero_subheadline', 500);
+    $hero['cta_text'] = field('hero_cta_text', 100);
+    $store['hero'] = $hero;
+
+    save_store_or_fail($store, [
+        'contrast' => $store['theme']['accent_contrast'],
+        'accent_color' => $store['theme']['accent_color'],
+        'scroll_intensity' => $store['theme']['scroll_intensity'],
+        'scroll_lerp' => $store['theme']['scroll_lerp'],
+        'shipping_threshold' => $store['shipping_threshold'],
+    ]);
+}
+
+/* ---------------- EasyParcel OAuth (admin) ---------------- */
+if ($action === 'ep_oauth_start') {
+    $settings = ep_settings();
+    $_SESSION['ep_oauth_state'] = bin2hex(random_bytes(16));
+    json_response(['ok' => true, 'url' => ep_authorization_url($settings, $_SESSION['ep_oauth_state'])]);
+}
+
+if ($action === 'ep_oauth_disconnect') {
+    $store = read_store();
+    $ep = ep_settings($store);
+    $ep['access_token'] = '';
+    $ep['refresh_token'] = '';
+    $ep['token_expires_at'] = 0;
+    $ep['refresh_token_expires_at'] = 0;
+    $store['easyparcel'] = $ep;
+    save_store_or_fail($store);
+}
+
+/* ---------------- EasyParcel settings (admin) ---------------- */
+if ($action === 'easyparcel_save') {
+    $store = read_store();
+    $previous = ep_settings($store);
+    $ep = $previous;
+
+    $ep['enabled'] = !empty($_POST['enabled']) ? true : false;
+    $ep['client_id'] = field('client_id', 120);
+
+    $secret = trim((string)($_POST['client_secret'] ?? ''));
+    if ($secret !== '' && $secret !== '__KEEP__') {
+        $ep['client_secret'] = mb_substr($secret, 0, 200);
+    }
+
+    $redirect = trim((string)($_POST['redirect_uri'] ?? ''));
+    if ($redirect !== '' && !filter_var($redirect, FILTER_VALIDATE_URL)) {
+        json_response(['ok' => false, 'error' => 'INVALID_REDIRECT_URI'], 400);
+    }
+    $ep['redirect_uri'] = $redirect;
+
+    $uuid = trim((string)($_POST['quickform_uuid'] ?? ''));
+    if ($uuid !== '' && !preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $uuid)) {
+        json_response(['ok' => false, 'error' => 'INVALID_QUICKFORM_UUID'], 400);
+    }
+    $ep['quickform_uuid'] = $uuid;
+
+    $quickform = trim((string)($_POST['quickform_url'] ?? ''));
+    if ($quickform !== '') {
+        $validUrl = filter_var($quickform, FILTER_VALIDATE_URL);
+        $host = (string)parse_url($validUrl ? $validUrl : '', PHP_URL_HOST);
+        if (!$validUrl || !preg_match('~(^|\.)easyparcel\.(my|sg|com)$~i', $host)) {
+            json_response(['ok' => false, 'error' => 'INVALID_QUICKFORM_URL'], 400);
+        }
+    }
+    $ep['quickform_url'] = $quickform;
+    unset($_SESSION['ep_quickform_config']);
+
+    // Form copy / QR overrides. Blank image fields intentionally clear the image.
+    if (!is_array($ep['form'] ?? null)) $ep['form'] = [];
+    foreach (['name', 'logo', 'tng_qr', 'duitnow_qr', 'success_message'] as $formKey) {
+        $postKey = 'form_' . $formKey;
+        if (!array_key_exists($postKey, $_POST)) continue;
+        $value = trim((string)$_POST[$postKey]);
+        if (in_array($formKey, ['logo', 'tng_qr', 'duitnow_qr'], true)) {
+            $ep['form'][$formKey] = $value === '' ? '' : ep_safe_image($value);
+        } else {
+            $ep['form'][$formKey] = mb_substr($value, 0, 1000);
+        }
+    }
+    $ep['ssl_verify'] = (($_POST['ssl_verify'] ?? '1') === '1');
+
+    $stateInput = field('sender_state', 60);
+    $state = (string)($previous['sender']['state'] ?? 'Selangor');
+    foreach (ep_malaysian_states() as $candidate) {
+        if (strcasecmp($candidate, $stateInput) === 0) { $state = $candidate; break; }
+    }
+
+    $ep['sender'] = [
+        'name' => field('sender_name', 100),
+        'company' => field('sender_company', 100),
+        'phone_number' => field('sender_phone', 20),
+        'email' => field('sender_email', 150),
+        'address_1' => field('sender_addr1', 150),
+        'address_2' => field('sender_addr2', 150),
+        'city' => field('sender_city', 80),
+        'state' => $state,
+        'postcode' => field('sender_postcode', 10),
+        'country_code' => 'MY',
+    ];
+    $ep['parcel'] = [
+        'weight' => max(0.01, min(50, (float)($_POST['parcel_weight'] ?? 0.5))),
+        'length' => max(1, min(200, (float)($_POST['parcel_length'] ?? 30))),
+        'width' => max(1, min(200, (float)($_POST['parcel_width'] ?? 25))),
+        'height' => max(1, min(200, (float)($_POST['parcel_height'] ?? 10))),
+    ];
+    $ep['collect_date_offset'] = max(0, min(14, (int)($_POST['collect_date_offset'] ?? 1)));
+
+    // Changing credentials invalidates any token issued to the old app.
+    if ($ep['client_id'] !== $previous['client_id'] || $ep['client_secret'] !== $previous['client_secret']) {
+        $ep['access_token'] = '';
+        $ep['refresh_token'] = '';
+        $ep['token_expires_at'] = 0;
+        $ep['refresh_token_expires_at'] = 0;
+        unset($_SESSION['ep_idempotency_key']);
+    }
+
+    $store['easyparcel'] = $ep;
+    save_store_or_fail($store, [
+        'client_id_set' => trim($ep['client_id']) !== '',
+        'client_secret_set' => trim($ep['client_secret']) !== '',
+        'connected' => ep_configured($ep),
+        'redirect_uri' => (string)($ep['redirect_uri'] !== '' ? $ep['redirect_uri'] : ep_default_redirect_uri()),
+    ]);
+}
+
+/* ---------------- Product CRUD ---------------- */
+if ($action === 'product_save') {
+    $store = read_store();
+    $id = field('id', 80);
+    $isNew = ($id === '');
+    $product = $isNew ? ['id' => uid('p'), 'sort_order' => count($store['products'])] : find_product($store, $id);
+    if (!$product) json_response(['ok' => false, 'error' => 'PRODUCT_NOT_FOUND'], 404);
+
+    $product['name'] = field('name', 150) ?: 'UNTITLED PRODUCT';
+    $product['sku'] = field('sku', 60) ?: 'NNR-' . strtoupper(bin2hex(random_bytes(2)));
+    $product['category'] = field('category', 40) ?: 'ACCESSORIES';
+    $product['price'] = max(0, min(100000, (float)($_POST['price'] ?? 0)));
+    $product['badge'] = field('badge', 60);
+    $product['material'] = field('material', 150);
+    $product['fit'] = field('fit', 150);
+    $product['description'] = field('description', 1000);
+    $product['art'] = field('art', 40) ?: 'reflective';
+    $sizesRaw = $_POST['sizes'] ?? [];
+    $product['sizes'] = array_values(array_filter(array_map('strtoupper', (array)$sizesRaw), fn($s) => $s !== ''));
+    if (empty($product['sizes'])) $product['sizes'] = ['ONE SIZE'];
+    $soldRaw = $_POST['sold_out'] ?? [];
+    $product['sold_out'] = array_values((array)$soldRaw);
+    $requestedType = (string)($_POST['image_type'] ?? 'image');
+    $product['image_type'] = in_array($requestedType, ['image', 'video'], true) ? $requestedType : 'image';
+
+    $clear = !empty($_POST['clear_image']);
+    [$uploaded, $err] = handle_upload('image_file', UPLOAD_PRODUCTS);
+    if ($err) json_response(['ok' => false, 'error' => $err], 400);
+    if ($uploaded) {
+        if (!media_file_exists($uploaded)) {
+            rollback_upload($uploaded);
+            json_response(['ok' => false, 'error' => 'UPLOAD_VERIFY_FAILED'], 500);
+        }
+        if (!empty($product['image'])) delete_upload($product['image']);
+        $product['image'] = $uploaded;
+        // Render as video when a video was uploaded, regardless of the form selector.
+        $product['image_type'] = is_video_path($uploaded) ? 'video' : 'image';
+    } elseif (!empty($_POST['image_url'])) {
+        $url = filter_var(trim((string)$_POST['image_url']), FILTER_VALIDATE_URL);
+        if ($url) $product['image'] = $url;
+    } elseif ($clear) {
+        if (!empty($product['image'])) delete_upload($product['image']);
+        $product['image'] = '';
+    }
+
+    if ($isNew) {
+        $store['products'][] = $product;
+    } else {
+        foreach ($store['products'] as $i => $p) {
+            if ($p['id'] === $product['id']) { $store['products'][$i] = $product; break; }
+        }
+    }
+    if (!write_store($store)) {
+        rollback_upload($uploaded);
+        json_response(['ok' => false, 'error' => 'SAVE_FAILED', 'detail' => store_last_error()], 500);
+    }
+    json_response(['ok' => true, 'id' => $product['id'], 'image' => $product['image'], 'image_type' => $product['image_type']]);
+}
+
+if ($action === 'product_delete') {
+    $store = read_store();
+    $id = field('id', 80);
+    foreach ($store['products'] as $i => $p) {
+        if ($p['id'] === $id) {
+            if (!empty($p['image'])) delete_upload($p['image']);
+            array_splice($store['products'], $i, 1);
+            $store['products'] = reindex_order($store['products']);
+            save_store_or_fail($store);
+        }
+    }
+    json_response(['ok' => false, 'error' => 'NOT_FOUND'], 404);
+}
+
+if ($action === 'product_move') {
+    $store = read_store();
+    $store['products'] = move_item($store['products'], field('id', 80), field('direction', 10));
+    save_store_or_fail($store);
+}
+
+if ($action === 'product_reorder') {
+    $ids = $_POST['ids'] ?? [];
+    if (!is_array($ids)) json_response(['ok' => false, 'error' => 'INVALID_ORDER'], 400);
+    $store = read_store();
+    $map = [];
+    foreach ($store['products'] as $p) $map[$p['id']] = $p;
+    $ordered = [];
+    foreach ($ids as $id) if (isset($map[$id])) { $ordered[] = $map[$id]; unset($map[$id]); }
+    foreach ($map as $p) $ordered[] = $p;
+    $store['products'] = reindex_order($ordered);
+    save_store_or_fail($store);
+}
+
+/* ---------------- Hero media ---------------- */
+if ($action === 'hero_media') {
+    $store = read_store();
+    $type = $_POST['media_type'] ?? 'grid';
+    $hero = $store['hero'];
+
+    if (!in_array($type, ['grid', 'image', 'video'], true)) json_response(['ok' => false, 'error' => 'INVALID_TYPE'], 400);
+    [$uploaded, $err] = handle_upload('media_file', UPLOAD_MEDIA);
+    if ($err) json_response(['ok' => false, 'error' => $err], 400);
+
+    if ($uploaded) {
+        if (!media_file_exists($uploaded)) {
+            rollback_upload($uploaded);
+            json_response(['ok' => false, 'error' => 'UPLOAD_VERIFY_FAILED'], 500);
+        }
+        if (!empty($hero['media_path'])) delete_upload($hero['media_path']);
+        $hero['media_path'] = $uploaded;
+        $hero['media_type'] = is_video_path($uploaded) ? 'video' : 'image';
+    } elseif (!empty($_POST['media_url'])) {
+        $url = filter_var(trim((string)$_POST['media_url']), FILTER_VALIDATE_URL);
+        if ($url) { $hero['media_path'] = $url; $hero['media_type'] = $type; }
+    } elseif ($type === 'grid') {
+        if (!empty($hero['media_path'])) delete_upload($hero['media_path']);
+        $hero['media_path'] = '';
+    } else {
+        $hero['media_type'] = $type;
+    }
+
+    $store['hero'] = $hero;
+    if (!write_store($store)) {
+        rollback_upload($uploaded);
+        json_response(['ok' => false, 'error' => 'SAVE_FAILED', 'detail' => store_last_error()], 500);
+    }
+    json_response(['ok' => true, 'media_type' => $hero['media_type'], 'media_path' => $hero['media_path']]);
+}
+
+/* ---------------- Lookbook slides ---------------- */
+if ($action === 'lookbook_save') {
+    $store = read_store();
+    $id = field('id', 80);
+    $isNew = ($id === '');
+    $slide = $isNew ? ['id' => uid('lb'), 'sort_order' => count($store['lookbook'])] : find_slide($store, $id);
+    if (!$slide) json_response(['ok' => false, 'error' => 'NOT_FOUND'], 404);
+
+    $slide['title'] = field('title', 100) ?: 'UNTITLED';
+    $slide['caption'] = field('caption', 300);
+    $slide['art'] = field('art', 40) ?: 'look-1';
+    $mediaType = in_array($_POST['media_type'] ?? 'image', ['image', 'video'], true) ? $_POST['media_type'] : 'image';
+    [$uploaded, $err] = handle_upload('media_file', UPLOAD_MEDIA);
+    if ($err) json_response(['ok' => false, 'error' => $err], 400);
+
+    if ($uploaded) {
+        if (!media_file_exists($uploaded)) {
+            rollback_upload($uploaded);
+            json_response(['ok' => false, 'error' => 'UPLOAD_VERIFY_FAILED'], 500);
+        }
+        if (!empty($slide['media_path'])) delete_upload($slide['media_path']);
+        $slide['media_path'] = $uploaded;
+        $slide['media_type'] = is_video_path($uploaded) ? 'video' : 'image';
+    } elseif (!empty($_POST['media_url'])) {
+        $url = filter_var(trim((string)$_POST['media_url']), FILTER_VALIDATE_URL);
+        if ($url) { $slide['media_path'] = $url; $slide['media_type'] = $mediaType; }
+    } elseif (!empty($_POST['clear_media'])) {
+        if (!empty($slide['media_path'])) delete_upload($slide['media_path']);
+        $slide['media_path'] = '';
+    } else {
+        $slide['media_type'] = $mediaType;
+    }
+
+    if ($isNew) $store['lookbook'][] = $slide;
+    else foreach ($store['lookbook'] as $i => $s) if ($s['id'] === $slide['id']) { $store['lookbook'][$i] = $slide; break; }
+
+    if (!write_store($store)) {
+        rollback_upload($uploaded);
+        json_response(['ok' => false, 'error' => 'SAVE_FAILED', 'detail' => store_last_error()], 500);
+    }
+    json_response(['ok' => true, 'id' => $slide['id'], 'media_path' => $slide['media_path'], 'media_type' => $slide['media_type']]);
+}
+
+if ($action === 'lookbook_delete') {
+    $store = read_store();
+    $id = field('id', 80);
+    foreach ($store['lookbook'] as $i => $s) {
+        if ($s['id'] === $id) {
+            if (!empty($s['media_path'])) delete_upload($s['media_path']);
+            array_splice($store['lookbook'], $i, 1);
+            $store['lookbook'] = reindex_order($store['lookbook']);
+            save_store_or_fail($store);
+        }
+    }
+    json_response(['ok' => false, 'error' => 'NOT_FOUND'], 404);
+}
+
+if ($action === 'lookbook_move') {
+    $store = read_store();
+    $store['lookbook'] = move_item($store['lookbook'], field('id', 80), field('direction', 10));
+    save_store_or_fail($store);
+}
+
+if ($action === 'lookbook_reorder') {
+    $ids = $_POST['ids'] ?? [];
+    if (!is_array($ids)) json_response(['ok' => false, 'error' => 'INVALID_ORDER'], 400);
+    $store = read_store();
+    $map = [];
+    foreach ($store['lookbook'] as $s) $map[$s['id']] = $s;
+    $ordered = [];
+    foreach ($ids as $id) if (isset($map[$id])) { $ordered[] = $map[$id]; unset($map[$id]); }
+    foreach ($map as $s) $ordered[] = $s;
+    $store['lookbook'] = reindex_order($ordered);
+    save_store_or_fail($store);
+}
+
+/* ---------------- Backup / reset ---------------- */
+if ($action === 'backup_export') {
+    $store = read_store();
+    header('Content-Type: application/json');
+    header('Content-Disposition: attachment; filename="ninetynineracing-store-' . date('Ymd-His') . '.json"');
+    header('Cache-Control: no-store');
+    echo json_encode($store, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+if ($action === 'backup_import') {
+    if (!isset($_FILES['backup_file']) || $_FILES['backup_file']['error'] !== UPLOAD_ERR_OK) {
+        json_response(['ok' => false, 'error' => 'NO_FILE'], 400);
+    }
+    $raw = file_get_contents($_FILES['backup_file']['tmp_name']);
+    $data = json_decode($raw, true);
+    if (!is_array($data) || !isset($data['theme'], $data['products'])) {
+        json_response(['ok' => false, 'error' => 'INVALID_BACKUP'], 400);
+    }
+    save_store_or_fail($data);
+}
+
+if ($action === 'reset_store') {
+    save_store_or_fail(default_store());
+}
+
+json_response(['ok' => false, 'error' => 'UNKNOWN_ACTION'], 400);
