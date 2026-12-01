@@ -245,7 +245,7 @@
         }
     ],
     "subscribers": [],
-    "updated_at": "2026-12-01T18:52:18+00:00",
+    "updated_at": "2026-12-01T20:01:49+00:00",
     "easyparcel": {
         "enabled": true,
         "client_id": "d1e40937-e0b4-4603-bff9-c0a87469c89f",
@@ -279,8 +279,8 @@
         },
         "parcel": {
             "weight": 0.5,
-            "length": 30,
-            "width": 25,
+            "length": 10,
+            "width": 10,
             "height": 10
         },
         "collect_date_offset": 1

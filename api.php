@@ -310,104 +310,88 @@ if ($action === 'ep_receipt_pdf') {
     if (!is_array($order)) json_response(['ok' => false, 'error' => 'NO_RECEIPT'], 404);
 
     $store = read_store();
-    $accent = NnrPdf::hexColor((string)($store['theme']['accent_color'] ?? '#E10600'));
     $settings = ep_settings($store);
     $form = ep_quickform_config($settings);
     $pdf = new NnrPdf();
     $pdf->addPage();
 
-    $dark = [0.035, 0.035, 0.035];
-    $ink = [0.10, 0.10, 0.10];
-    $muted = [0.42, 0.42, 0.45];
-    $rule = [0.78, 0.78, 0.78];
-    $light = [0.96, 0.96, 0.96];
+    $templatePath = ROOT_PATH . DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR
+        . 'images' . DIRECTORY_SEPARATOR . 'receipt-template.jpg';
+    $imageWidth = 1060.0;
+    $imageHeight = 1484.0;
+    $scale = 595.28 / $imageWidth;
+    $pageOffsetY = (841.89 - $imageHeight * $scale) / 2;
+    $pdf->imageJpeg($templatePath, 0, $pageOffsetY, 595.28, $imageHeight * $scale);
 
-    $pdf->rect(0, 0, 595.28, 118, $dark);
-    $pdf->rect(0, 118, 595.28, 5, $accent);
-    $pdf->polygon([[500, 118], [595, 118], [595, 126], [488, 126]], $accent);
-    $pdf->text(48, 52, '99racing', 38, true, $light);
-    $pdf->line(320, 24, 320, 96, $light, 1.5);
-    $pdf->text(350, 58, 'ORDER RECEIPT', 17, true, $light);
-    $pdf->text(350, 82, 'NINETYNINERACING / EASYPARCEL', 8, true, [0.58, 0.58, 0.61]);
-
-    $y = 150.0;
-    $row = function (string $label, string $value) use ($pdf, &$y, $ink): void {
-        $lines = NnrPdf::wrap($value, 62);
-        $pdf->text(48, $y, strtoupper($label), 9, true, $ink);
-        foreach ($lines as $i => $line) {
-            $pdf->text(210, $y + $i * 13, $line, 10, true, $ink);
-        }
-        $y += max(24, 13 * count($lines) + 10);
+    $ink = [0.08, 0.08, 0.08];
+    $white = [1, 1, 1];
+    $sourceX = static fn(float $x): float => $x * $scale;
+    $sourceY = static fn(float $y): float => $pageOffsetY + $y * $scale;
+    $erase = static function (float $x, float $y, float $width, float $height) use ($pdf, $scale, $pageOffsetY, $white): void {
+        $pdf->rect($x * $scale, $pageOffsetY + $y * $scale, $width * $scale, $height * $scale, $white);
     };
-    $section = function (string $title) use ($pdf, &$y, $accent, $rule): void {
-        $pdf->text(48, $y, strtoupper($title), 15, true, $accent, true);
-        $pdf->line(48, $y + 19, 547, $y + 19, $rule, 1);
-        $y += 34;
+    $write = static function (float $x, float $y, string $value, float $size = 12.4, bool $bold = false, array $color = [0.08, 0.08, 0.08], bool $italic = false) use ($pdf, $sourceX, $sourceY): void {
+        $pdf->text($sourceX($x), $sourceY($y), $value, $size, $bold, $color, $italic);
+    };
+    $writeRight = static function (float $right, float $y, string $value, float $size = 12.4, bool $bold = false, array $color = [0.08, 0.08, 0.08], bool $italic = false) use ($pdf, $sourceX, $sourceY): void {
+        $estimatedWidth = strlen($value) * $size * ($bold ? 0.56 : 0.52);
+        $pdf->text($sourceX($right) - $estimatedWidth, $sourceY($y), $value, $size, $bold, $color, $italic);
     };
 
-    $section('BOOKING DETAILS');
-    $row('EasyParcel Order', (string)($order['order_number'] ?? '-'));
-    $row('Store Reference', (string)($order['reference'] ?? '-'));
-    $row('Shipment Number', (string)($order['shipment_number'] ?? '-'));
-    $row('Tracking / AWB', (string)($order['parcel_number'] ?? '-'));
-    $row('Courier', (string)($order['courier'] ?? '-'));
-    $row('Order Date', (string)($order['created_at'] ?? '-'));
-    $row('Paid Via', strtoupper(str_replace('_', ' ', (string)($order['payment_method'] ?? '-'))));
-
-    $section('DELIVERY');
-    $row('Recipient', (string)($order['recipient'] ?? '-'));
-
-    $section('ITEMS');
-    $pdf->text(48, $y, 'ITEM / SKU', 9, true, $muted);
-    $pdf->text(360, $y, 'QTY', 9, true, $muted);
-    $pdf->text(450, $y, 'AMOUNT', 9, true, $muted);
-    $y += 9;
-    $pdf->line(48, $y, 547, $y, $muted, 1);
-    $y += 20;
-    foreach (($order['items'] ?? []) as $item) {
-        if ($y > 620) break;
-        $qty = (int)($item['qty'] ?? 1);
-        $amount = (float)($item['price'] ?? 0) * $qty;
-        $pdf->text(48, $y, mb_substr((string)($item['name'] ?? 'ITEM'), 0, 52), 10, true, $ink);
-        $pdf->text(48, $y + 14, (string)($item['sku'] ?? '') . ' / SIZE ' . (string)($item['size'] ?? '-'), 8, false, $muted);
-        $pdf->text(360, $y, (string)$qty, 10, true, $ink);
-        $pdf->text(450, $y, 'RM ' . number_format($amount, 2), 10, true, $ink);
-        $y += 38;
+    $bookingRows = [
+        ['order_number', '-', 298, 280, 24],
+        ['reference', '-', 335, 317, 24],
+        ['shipment_number', '-', 375, 355, 26],
+        ['parcel_number', '-', 410, 392, 24],
+        ['courier', '-', 448, 426, 29],
+        ['created_at', '-', 481, 463, 24],
+    ];
+    foreach ($bookingRows as [$key, $fallback, $baseline, $top, $height]) {
+        $erase(365, $top, 700, $height);
+        $write(375, $baseline, (string)($order[$key] ?? $fallback));
     }
 
-    $section('PAYMENT SUMMARY');
+    $erase(365, 498, 700, 25);
+    $write(375, 517, strtoupper(str_replace('_', ' ', (string)($order['payment_method'] ?? '-'))));
+    $erase(365, 592, 700, 25);
+    $write(377, 613, (string)($order['recipient'] ?? '-'));
+
+    $items = array_values(is_array($order['items'] ?? null) ? $order['items'] : []);
+    $firstItem = $items[0] ?? [];
     $subtotal = (float)($order['subtotal'] ?? 0);
     $shipping = (float)($order['price'] ?? 0);
     $total = $subtotal + $shipping;
-    $pdf->text(48, $y, 'ITEMS SUBTOTAL', 10, true, $ink);
-    $pdf->text(500, $y, 'RM ' . number_format($subtotal, 2), 10, true, $ink);
-    $y += 27;
-    $pdf->text(48, $y, 'SHIPPING (EASYPARCEL)', 10, true, $ink);
-    $pdf->text(500, $y, 'RM ' . number_format($shipping, 2), 10, true, $ink);
-    $y += 38;
-
-    $pdf->rect(350, $y - 10, 197, 46, $accent);
-    $pdf->polygon([[350, $y - 10], [365, $y - 10], [350, $y + 36]], $dark);
-    $pdf->text(48, $y + 9, 'TOTAL PAID', 16, true, $ink);
-    $pdf->text(402, $y + 10, 'RM ' . number_format($total, 2), 18, true, $light);
-
-    if ($y > 650) { $pdf->addPage(); $y = 60; }
-    $section('ORDER MESSAGE');
-    foreach (NnrPdf::wrap((string)($form['success_message'] ?? ''), 82) as $line) {
-        if ($y > 745) break;
-        $pdf->text(48, $y, $line, 9.5, false, $ink);
-        $y += 15;
-    }
-    if (!empty($order['proof'])) {
-        $y += 8;
-        $pdf->text(48, $y, 'Payment proof: ' . (string)$order['proof'], 8, false, $muted);
+    $erase(54, 751, 400, 55);
+    $erase(665, 751, 65, 36);
+    $erase(838, 751, 145, 36);
+    if ($firstItem !== []) {
+        $qty = 0;
+        $amount = 0.0;
+        foreach ($items as $item) {
+            $itemQty = (int)($item['qty'] ?? 1);
+            $qty += $itemQty;
+            $amount += (float)($item['price'] ?? 0) * $itemQty;
+        }
+        $itemName = (string)($firstItem['name'] ?? 'ITEM');
+        if (count($items) > 1) $itemName .= ' (+' . (count($items) - 1) . ' more items)';
+        $write(58, 778, mb_substr($itemName, 0, 54));
+        $write(58, 800, (string)($firstItem['sku'] ?? '') . ' / SIZE ' . (string)($firstItem['size'] ?? '-'), 10.2, false, [0.35, 0.35, 0.38]);
+        $write(681, 778, (string)$qty);
+        $writeRight(953, 778, 'RM ' . number_format($amount, 2));
     }
 
-    $pdf->line(48, 785, 547, 785, $rule, 1);
-    $pdf->text(48, 806, 'NINETYNINERACING', 9, true, $ink);
-    $pdf->text(48, 821, 'TIKTOK  INSTAGRAM  YOUTUBE  TELEGRAM', 8, true, $ink);
-    $pdf->text(350, 802, 'THANK YOU', 25, true, $ink, true);
-    $pdf->line(350, 818, 547, 818, $accent, 3);
+    $erase(870, 890, 140, 34);
+    $erase(885, 929, 125, 34);
+    $writeRight(987, 918, 'RM ' . number_format($subtotal, 2));
+    $writeRight(987, 955, 'RM ' . number_format($shipping, 2));
+
+    $writeRight(985, 1022, 'RM ' . number_format($total, 2), 20.5, true, $white, true);
+
+    $erase(54, 1128, 950, 100);
+    $messageLines = NnrPdf::wrap((string)($form['success_message'] ?? ''), 82);
+    foreach (array_slice($messageLines, 0, 3) as $i => $line) {
+        $write(58, 1157 + $i * 32, $line);
+    }
 
     $filename = 'NNR-Receipt-' . preg_replace('/[^A-Za-z0-9_-]/', '', (string)($order['reference'] ?? 'order')) . '.pdf';
     header('Content-Type: application/pdf');

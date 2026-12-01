@@ -9,6 +9,7 @@ class NnrPdf
     private float $height = 841.89;
     private array $pages = [];
     private array $current = [];
+    private ?array $jpegImage = null;
 
     public function addPage(): void
     {
@@ -42,7 +43,7 @@ class NnrPdf
     public function text(float $x, float $y, string $text, float $size = 10, bool $bold = false, array $color = [0.1, 0.1, 0.1], bool $italic = false): void
     {
         $py = $this->height - $y;
-        $font = $italic ? '/F3' : ($bold ? '/F2' : '/F1');
+        $font = $italic && $bold ? '/F4' : ($italic ? '/F3' : ($bold ? '/F2' : '/F1'));
         $c = implode(' ', array_map(fn($v) => number_format((float)$v, 3, '.', ''), $color));
         $this->current[] = sprintf(
             "BT %s %s Tf %s rg 1 0 0 1 %.2f %.2f Tm (%s) Tj ET",
@@ -83,6 +84,28 @@ class NnrPdf
         $this->current[] = implode("\n", $commands);
     }
 
+    public function imageJpeg(string $path, float $x, float $y, float $width, float $height): void
+    {
+        $imageInfo = @getimagesize($path);
+        $data = @file_get_contents($path);
+        if ($imageInfo === false || $imageInfo[2] !== IMAGETYPE_JPEG || $data === false) {
+            throw new RuntimeException('Unable to load receipt template JPEG.');
+        }
+
+        $this->jpegImage = [
+            'data' => $data,
+            'width' => (int)$imageInfo[0],
+            'height' => (int)$imageInfo[1],
+        ];
+        $this->current[] = sprintf(
+            "q %.2f 0 0 %.2f %.2f %.2f cm /Im1 Do Q",
+            $width,
+            $height,
+            $x,
+            $this->height - $y - $height
+        );
+    }
+
     /** Word-wrap plain text to a maximum character width. */
     public static function wrap(string $text, int $max): array
     {
@@ -112,14 +135,23 @@ class NnrPdf
             3 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
             4 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
             5 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>',
+            6 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique /Encoding /WinAnsiEncoding >>',
         ];
+        if ($this->jpegImage !== null) {
+            $image = $this->jpegImage;
+            $objects[7] = "<< /Type /XObject /Subtype /Image /Width {$image['width']} /Height {$image['height']} "
+                . "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " . strlen($image['data'])
+                . " >>\nstream\n" . $image['data'] . "\nendstream";
+        }
         $kids = [];
+        $pageObjectId = $this->jpegImage !== null ? 8 : 7;
         foreach ($this->pages as $i => $content) {
-            $pid = 6 + $i * 2;
+            $pid = $pageObjectId + $i * 2;
             $cid = $pid + 1;
             $stream = implode("\n", $content);
+            $xObjectResource = $this->jpegImage !== null ? ' /XObject << /Im1 7 0 R >>' : '';
             $objects[$pid] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {$this->width} {$this->height}] "
-                . "/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents {$cid} 0 R >>";
+                . "/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>{$xObjectResource} >> /Contents {$cid} 0 R >>";
             $objects[$cid] = "<< /Length " . strlen($stream) . " >>\nstream\n" . $stream . "\nendstream";
             $kids[] = "$pid 0 R";
         }
