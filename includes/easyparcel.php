@@ -54,6 +54,104 @@ function ep_state_code(string $state): string
     return $map[$state] ?? '';
 }
 
+/** Normalize a province/state for EasyParcel (ISO 3166-2 where available). */
+function ep_province_code(string $country, string $state): string
+{
+    $country = strtoupper($country);
+    $state = trim($state);
+    if ($state === '') return '';
+    if ($country === 'MY') return ep_state_code($state);
+    // Singapore has no province/state field.
+    if ($country === 'SG') return '';
+    if ($country === 'BN') return ep_bn_district_code($state);
+    if ($country !== 'US') return $state;
+
+    $code = strtoupper(preg_replace('/\s+/', ' ', $state));
+    if (preg_match('/^US-[A-Z]{2}$/', $code)) return $code;
+    if (preg_match('/^[A-Z]{2}$/', $code)) return 'US-' . $code;
+
+    $map = [
+        'ALABAMA'=>'AL','ALASKA'=>'AK','ARIZONA'=>'AZ','ARKANSAS'=>'AR','CALIFORNIA'=>'CA',
+        'COLORADO'=>'CO','CONNECTICUT'=>'CT','DELAWARE'=>'DE','FLORIDA'=>'FL','GEORGIA'=>'GA',
+        'HAWAII'=>'HI','IDAHO'=>'ID','ILLINOIS'=>'IL','INDIANA'=>'IN','IOWA'=>'IA','KANSAS'=>'KS',
+        'KENTUCKY'=>'KY','LOUISIANA'=>'LA','MAINE'=>'ME','MARYLAND'=>'MD','MASSACHUSETTS'=>'MA',
+        'MICHIGAN'=>'MI','MINNESOTA'=>'MN','MISSISSIPPI'=>'MS','MISSOURI'=>'MO','MONTANA'=>'MT',
+        'NEBRASKA'=>'NE','NEVADA'=>'NV','NEW HAMPSHIRE'=>'NH','NEW JERSEY'=>'NJ','NEW MEXICO'=>'NM',
+        'NEW YORK'=>'NY','NEW YORK STATE'=>'NY','NORTH CAROLINA'=>'NC','NORTH DAKOTA'=>'ND','OHIO'=>'OH',
+        'OKLAHOMA'=>'OK','OREGON'=>'OR','PENNSYLVANIA'=>'PA','RHODE ISLAND'=>'RI','SOUTH CAROLINA'=>'SC',
+        'SOUTH DAKOTA'=>'SD','TENNESSEE'=>'TN','TEXAS'=>'TX','UTAH'=>'UT','VERMONT'=>'VT','VIRGINIA'=>'VA',
+        'WASHINGTON'=>'WA','WEST VIRGINIA'=>'WV','WISCONSIN'=>'WI','WYOMING'=>'WY',
+        'DISTRICT OF COLUMBIA'=>'DC','WASHINGTON DC'=>'DC','WASHINGTON D.C.'=>'DC',
+        'PUERTO RICO'=>'PR','GUAM'=>'GU','U.S. VIRGIN ISLANDS'=>'VI','AMERICAN SAMOA'=>'AS',
+        'NORTHERN MARIANA ISLANDS'=>'MP',
+    ];
+    return isset($map[$code]) ? 'US-' . $map[$code] : $state;
+}
+
+/** Normalize a Brunei district to ISO 3166-2 (BN-BE/BN-BM/BN-TE/BN-TU). */
+function ep_bn_district_code(string $state): string
+{
+    $code = strtoupper(trim(preg_replace('/\s+/', ' ', $state)));
+    $map = [
+        'BN'=>'BN-BM',
+        'BN-BM'=>'BN-BM','BN-BE'=>'BN-BE','BN-TE'=>'BN-TE','BN-TU'=>'BN-TU',
+        'BRUNEI'=>'BN-BM','BRUNEI DARUSSALAM'=>'BN-BM',
+        'BRUNEI MUARA'=>'BN-BM','BRUNEI-MUARA'=>'BN-BM',
+        'BANDAR SERI BEGAWAN'=>'BN-BM','BANDAR SERI BEGAWAN CITY'=>'BN-BM','BSB'=>'BN-BM',
+        'BELAIT'=>'BN-BE','KUALA BELAIT'=>'BN-BE','SERIA'=>'BN-BE','KUALA BALAI'=>'BN-BE',
+        'TEMBURONG'=>'BN-TE','BANGAR'=>'BN-TE',
+        'TUTONG'=>'BN-TU','TUTONG TOWN'=>'BN-TU','KUALA TUTONG'=>'BN-TU','LAMUNIN'=>'BN-TU',
+    ];
+    if (isset($map[$code])) return $map[$code];
+    if (preg_match('/^BN-(BE|BM|TE|TU)$/', $code)) return $code;
+    // Bandar Seri Begawan is in Brunei-Muara; unknown districts should be
+    // corrected by the merchant in EasyParcel rather than silently invented.
+    return $state;
+}
+
+/** Collection date used for new bookings. */
+function ep_collection_date(array $settings): string
+{
+    $offset = max(0, min(14, (int)($settings['collect_date_offset'] ?? 1)));
+    return date('Y-m-d', strtotime('+' . $offset . ' day'));
+}
+
+/** Sender object shared by rate quotes and order submission. */
+function ep_sender(array $settings): array
+{
+    $sender = $settings['sender'];
+    // Self-heal: if pickup phone/address was never filled in, use the
+    // connected EasyParcel account's default pickup address.
+    if (trim((string)($sender['phone_number'] ?? '')) === '' || trim((string)($sender['address_1'] ?? '')) === '') {
+        $pickup = ep_account_pickup($settings);
+        if (!empty($pickup)) $sender = array_merge($sender, $pickup);
+    }
+    return [
+        'name' => (string)($sender['name'] ?? 'NINETYNINERACING'),
+        'company' => (string)($sender['company'] ?? 'NINETYNINERACING'),
+        'phone_number_country_code' => 'MY',
+        'phone_number' => preg_replace('/[^0-9]/', '', (string)($sender['phone_number'] ?? '')),
+        'email' => (string)($sender['email'] ?? ''),
+        'address_1' => (string)($sender['address_1'] ?? ''),
+        'address_2' => (string)($sender['address_2'] ?? ''),
+        'postcode' => (string)($sender['postcode'] ?? ''),
+        'city' => (string)($sender['city'] ?? ''),
+        'subdivision_code' => ep_state_code((string)($sender['state'] ?? '')),
+        'country_code' => 'MY',
+    ];
+}
+
+/** Base URL used to identify this store in EasyParcel Imported Orders. */
+function ep_store_url(array $settings): string
+{
+    $configured = trim((string)($settings['store_url'] ?? ''));
+    if ($configured !== '') return rtrim($configured, '/');
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+    return ($https ? 'https://' : 'http://') . $host;
+}
+
 /** True when credentials and a usable access token have been stored. */
 function ep_configured(array $settings): bool
 {

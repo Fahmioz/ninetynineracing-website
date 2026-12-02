@@ -4,6 +4,7 @@
  */
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/currency.php';
 
 /** Compute contrasting readable text color for a given hex accent. */
 function compute_contrast(string $hex): string
@@ -116,6 +117,136 @@ function ep_malaysian_states(): array
     ];
 }
 
+/**
+ * Every country in the world (ISO 3166-1 alpha-2) + OTHER / NOT LISTED.
+ * Offline dataset; no runtime external API dependency.
+ */
+function ep_geo_data(): array
+{
+    static $geo = null;
+    if ($geo === null) {
+        $loaded = require __DIR__ . '/geo_data.php';
+        $geo = is_array($loaded) ? $loaded : ['countries' => [], 'states' => [], 'phone_codes' => []];
+    }
+    return $geo;
+}
+
+function ep_countries(): array
+{
+    static $countries = null;
+    if ($countries !== null) return $countries;
+    $countries = ['MY' => 'MALAYSIA', 'SG' => 'SINGAPORE', 'BN' => 'BRUNEI']; // preferred fixed-zone countries
+    foreach (ep_geo_data()['countries'] ?? [] as $row) {
+        $code = strtoupper((string)($row['code'] ?? ''));
+        if ($code === '' || isset($countries[$code])) continue;
+        $countries[$code] = (string)($row['name'] ?? $code);
+    }
+    // Fixed-zone names first, then alphabetical world list.
+    $preferred = ['MY' => 'MALAYSIA', 'SG' => 'SINGAPORE', 'BN' => 'BRUNEI'];
+    $rest = $countries;
+    unset($rest['MY'], $rest['SG'], $rest['BN']);
+    asort($rest, SORT_NATURAL | SORT_FLAG_CASE);
+    $countries = $preferred + $rest + ['OTHER' => 'OTHER / NOT LISTED'];
+    return $countries;
+}
+
+/** States/provinces/regions for one ISO country code. */
+function ep_country_states(string $countryCode): array
+{
+    $countryCode = strtoupper($countryCode);
+    if ($countryCode === 'MY') {
+        return array_map(static fn($name) => ['name' => $name, 'code' => ep_state_code($name)], ep_malaysian_states());
+    }
+    $states = ep_geo_data()['states'][$countryCode] ?? [];
+    return is_array($states) ? $states : [];
+}
+
+/** Phone dial-code options: ISO code + name + +dial. */
+function ep_phone_country_codes(): array
+{
+    $codes = ep_geo_data()['phone_codes'] ?? [];
+    return is_array($codes) ? $codes : [];
+}
+
+/**
+ * Fixed J&T pickup shipping zones. Customers choose a destination zone only;
+ * the courier is always J&T pickup and no live courier quote is requested.
+ */
+function ep_shipping_zones(?array $settings = null): array
+{
+    $rates = [];
+    if (is_array($settings) && is_array($settings['shipping_rates'] ?? null)) {
+        $rates = $settings['shipping_rates'];
+    }
+    $defaults = [
+        'peninsular' => [
+            'id' => 'peninsular',
+            'label' => 'PENINSULAR MALAYSIA',
+            'short' => 'SEMENANJUNG',
+            'price' => 10.00,
+            'price_max' => 0,
+            'courier' => 'J&T PICKUP',
+            'note' => 'JOHOR · KEDAH · KELANTAN · KL · MELAKA · NEGERI SEMBILAN · PAHANG · PENANG · PERAK · PERLIS · PUTRAJAYA · SELANGOR · TERENGGANU',
+        ],
+        'east_malaysia' => [
+            'id' => 'east_malaysia',
+            'label' => 'SABAH & SARAWAK',
+            'short' => 'SABAH / SARAWAK',
+            'price' => 26.00,
+            'price_max' => 0,
+            'courier' => 'J&T PICKUP',
+            'note' => 'INCLUDES LABUAN',
+        ],
+        'singapore_brunei' => [
+            'id' => 'singapore_brunei',
+            'label' => 'SINGAPORE & BRUNEI',
+            'short' => 'SG / BRUNEI',
+            'price' => 35.00,
+            'price_max' => 0,
+            'courier' => 'J&T PICKUP',
+            'note' => 'CROSS-BORDER DELIVERY',
+        ],
+        'overseas' => [
+            'id' => 'overseas',
+            'label' => 'OVERSEAS',
+            'short' => 'OVERSEAS',
+            'price' => 120.00,
+            'price_max' => 300.00,
+            'courier' => 'J&T PICKUP',
+            'note' => 'BASE RATE RM120 — FINAL RATE RM120-300 CONFIRMED BEFORE DISPATCH',
+        ],
+    ];
+
+    foreach ($defaults as $id => &$zone) {
+        if (array_key_exists($id, $rates)) {
+            $zone['price'] = max(0, min(100000, (float)$rates[$id]));
+        }
+    }
+    unset($zone);
+    return $defaults;
+}
+
+/** Default fixed shipping rates (admin-editable). */
+function default_shipping_rates(): array
+{
+    $rates = [];
+    foreach (ep_shipping_zones() as $id => $zone) {
+        $rates[$id] = (float)$zone['price'];
+    }
+    return $rates;
+}
+
+/** Human-readable order statuses used by the admin order desk. */
+function ep_order_statuses(): array
+{
+    return [
+        'AWAITING_PAYMENT_REVIEW' => 'AWAITING PAYMENT REVIEW',
+        'PAYMENT_VERIFIED' => 'PAYMENT VERIFIED',
+        'DISPATCHED' => 'DISPATCHED',
+        'CANCELLED' => 'CANCELLED',
+    ];
+}
+
 /** Default EasyParcel Open API (OAuth) settings (admin-editable). */
 function default_easyparcel(): array
 {
@@ -125,6 +256,8 @@ function default_easyparcel(): array
         'client_secret' => '',
         // Blank = auto-detected https://<your-domain>/ep-callback.php
         'redirect_uri' => '',
+        // Blank = auto-detected store URL used for EasyParcel Imported Orders.
+        'store_url' => '',
         'access_token' => '',
         'refresh_token' => '',
         'token_expires_at' => 0,
@@ -162,6 +295,35 @@ function default_easyparcel(): array
             'height' => 10,
         ],
         'collect_date_offset' => 1,
+        // Fixed J&T pickup zones. Override the amounts in the admin panel.
+        'shipping_rates' => default_shipping_rates(),
+    ];
+}
+
+/** Read one editable storefront string with a built-in fallback. */
+function storefront_text(string $key, string $default = ''): string
+{
+    static $defaults = null;
+    if ($defaults === null) $defaults = default_storefront();
+    $store = read_store();
+    $storefront = is_array($store['storefront'] ?? null) ? $store['storefront'] : [];
+    $value = array_key_exists($key, $storefront) ? (string)$storefront[$key] : null;
+    return $value ?? $defaults[$key] ?? $default;
+}
+
+/** Editable storefront copy (admin). */
+function default_storefront(): array
+{
+    return [
+        'hero_eyebrow' => 'LIMITED DROP / NUMBERED PIECES / NEVER RESTOCKED',
+        'lookbook_kicker' => '[ 02 ] THE LOOKBOOK',
+        'lookbook_title' => 'THE RUNWAY',
+        'lookbook_swipe_hint' => 'SWIPE / DRAG TO EXPLORE',
+        'tech_kicker' => '[ 03 ] GARMENT ANATOMY',
+        'tech_title' => 'TECH BREAKDOWN',
+        'catalog_kicker' => '[ 04 ] THE DROP',
+        'catalog_title' => 'DROP 01 / CATALOG',
+        'drop_alert_title' => 'LIMITED DROP',
     ];
 }
 
@@ -184,6 +346,8 @@ function default_store(): array
             'media_path' => '',
         ],
         'shipping_threshold' => 150,
+        'currency' => default_currency_settings(),
+        'storefront' => default_storefront(),
         'easyparcel' => default_easyparcel(),
         'products' => default_products(),
         'lookbook' => default_lookbook(),
@@ -372,4 +536,116 @@ function move_item(array $items, string $id, string $direction): array
     }
     [$items[$index], $items[$target]] = [$items[$target], $items[$index]];
     return reindex_order($items);
+}
+
+/* ---------------- Stored checkout orders (payment review queue) ---------------- */
+
+/** Read every saved order, newest first. */
+function read_orders(): array
+{
+    ensure_storage_dirs();
+    if (!is_file(ORDERS_FILE)) return [];
+    $raw = @file_get_contents(ORDERS_FILE);
+    if ($raw === false || trim($raw) === '') return [];
+    $orders = json_decode($raw, true);
+    if (!is_array($orders)) return [];
+    usort($orders, static function ($a, $b) {
+        return strcmp((string)($b['created_at'] ?? ''), (string)($a['created_at'] ?? ''));
+    });
+    return $orders;
+}
+
+/** Persist the full order list atomically-ish with an exclusive lock. */
+function write_orders(array $orders): bool
+{
+    ensure_storage_dirs();
+    $json = json_encode(array_values($orders), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($json === false) return false;
+    $fp = @fopen(ORDERS_FILE, 'c+');
+    if (!$fp) return false;
+    if (!flock($fp, LOCK_EX)) { fclose($fp); return false; }
+    rewind($fp);
+    ftruncate($fp, 0);
+    $length = strlen($json);
+    $written = 0;
+    while ($written < $length) {
+        $n = fwrite($fp, substr($json, $written));
+        if ($n === false || $n === 0) { flock($fp, LOCK_UN); fclose($fp); return false; }
+        $written += $n;
+    }
+    fflush($fp);
+    flock($fp, LOCK_UN);
+    fclose($fp);
+    @chmod(ORDERS_FILE, 0664);
+    return true;
+}
+
+/** Append one order to the review queue. */
+function append_order(array $order): bool
+{
+    $orders = read_orders();
+    array_unshift($orders, $order);
+    return write_orders($orders);
+}
+
+/** Find a stored order by its store reference. */
+function find_order(string $reference): ?array
+{
+    foreach (read_orders() as $order) {
+        if (($order['reference'] ?? '') === $reference) return $order;
+    }
+    return null;
+}
+
+/** Merge arbitrary fields into one stored order. */
+function update_order_fields(string $reference, array $patch): bool
+{
+    $orders = read_orders();
+    $changed = false;
+    foreach ($orders as &$order) {
+        if (($order['reference'] ?? '') !== $reference) continue;
+        foreach ($patch as $key => $value) {
+            $order[$key] = $value;
+        }
+        $order['updated_at'] = date('c');
+        $changed = true;
+        break;
+    }
+    unset($order);
+    return $changed && write_orders($orders);
+}
+
+/** Archive or restore one stored order without deleting its data. */
+function archive_order(string $reference, bool $archived): bool
+{
+    return update_order_fields($reference, [
+        'archived' => $archived,
+        'archived_at' => $archived ? date('c') : null,
+    ]);
+}
+
+/** Permanently delete one stored order. */
+function delete_order(string $reference): bool
+{
+    $orders = read_orders();
+    $filtered = array_values(array_filter($orders, static fn($order) => (string)($order['reference'] ?? '') !== $reference));
+    if (count($filtered) === count($orders)) return false;
+    return write_orders($filtered);
+}
+
+/** Update the review status of one stored order. */
+function update_order_status(string $reference, string $status): bool
+{
+    if (!array_key_exists($status, ep_order_statuses())) return false;
+    $orders = read_orders();
+    $changed = false;
+    foreach ($orders as &$order) {
+        if (($order['reference'] ?? '') !== $reference) continue;
+        $order['status'] = $status;
+        $order['status_updated_at'] = date('c');
+        $changed = true;
+        break;
+    }
+    unset($order);
+    return $changed && write_orders($orders);
 }

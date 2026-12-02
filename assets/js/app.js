@@ -4,8 +4,14 @@
 (function () {
   'use strict';
 
-  var CFG = window.NINE9R || { csrf: '', shippingThreshold: 150 };
-  var money = function (n) { return 'RM ' + Number(n).toLocaleString('en-US'); };
+  var CFG = window.NINE9R || { csrf: '' };
+  var CUR = CFG.currency || { code: 'MYR', prefix: 'RM ', rate: 1, decimals: 2 };
+  var money = function (n) {
+    var value = (Number(n) || 0) * (Number(CUR.rate) || 1);
+    var decimals = Number(CUR.decimals);
+    if (isNaN(decimals)) decimals = 2;
+    return String(CUR.prefix || 'RM ') + value.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  };
 
   /* ---------------- Mobile navigation ---------------- */
   var menuToggle = document.getElementById('menu-toggle');
@@ -297,11 +303,10 @@
     if (cartSubtotal) cartSubtotal.textContent = money(subtotal);
     if (cartEmpty) cartEmpty.style.display = cart.length ? 'none' : 'block';
 
-    var threshold = Number(CFG.shippingThreshold) || 150;
-    var pct = Math.min(100, (subtotal / threshold) * 100);
-    if (shippingFill) shippingFill.style.width = pct + '%';
-    if (shippingMsg) shippingMsg.textContent = subtotal >= threshold ? 'FREE SHIPPING UNLOCKED' : 'SPEND ' + money(threshold - subtotal) + ' FOR FREE SHIPPING';
-    if (shippingRemaining) shippingRemaining.textContent = Math.round(pct) + '%';
+    // Fixed J&T pickup zones: no cart-value threshold or free-shipping promise.
+    if (shippingFill) shippingFill.style.width = '100%';
+    if (shippingMsg) shippingMsg.textContent = 'FIXED J&T PICKUP SHIPPING';
+    if (shippingRemaining) shippingRemaining.textContent = 'RM10+';
   }
 
   function loadCart() {

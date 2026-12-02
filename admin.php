@@ -30,6 +30,7 @@ $store = read_store();
 $ep = ep_settings($store);
 $csrf = csrf_token();
 $loggedIn = admin_logged_in();
+$orders = $loggedIn ? read_orders() : [];
 
 // The admin panel uses the exact same saved theme as the storefront.
 $adminAccent = $store['theme']['accent_color'] ?? '#E10600';
@@ -107,7 +108,8 @@ $adminLerp = (float)($store['theme']['scroll_lerp'] ?? 0.1);
         <button class="side-link" data-tab="products"><span>02</span> PRODUCT CATALOG</button>
         <button class="side-link" data-tab="media"><span>03</span> MEDIA MANAGER</button>
         <button class="side-link" data-tab="easyparcel"><span>04</span> EASYPARCEL</button>
-        <button class="side-link" data-tab="backup"><span>05</span> BACKUP &amp; DATA</button>
+        <button class="side-link" data-tab="orders"><span>05</span> ORDERS</button>
+        <button class="side-link" data-tab="backup"><span>06</span> BACKUP &amp; DATA</button>
       </nav>
       <div class="side-foot">
         <a href="index.php" target="_blank">VIEW STOREFRONT &#8599;</a>
@@ -161,9 +163,27 @@ $adminLerp = (float)($store['theme']['scroll_lerp'] ?? 0.1);
               <label class="field">SMOOTHNESS (LERP) — <span id="lerp-value"><?= e($store['theme']['scroll_lerp']) ?></span>
                 <input type="range" name="scroll_lerp" id="lerp-slider" min="0.05" max="0.25" step="0.01" value="<?= e($store['theme']['scroll_lerp']) ?>">
               </label>
-              <label class="field">FREE SHIPPING THRESHOLD (RM)
-                <input type="number" name="shipping_threshold" min="0" max="10000" value="<?= e($store['shipping_threshold']) ?>">
+            </div>
+
+            <div class="panel-card span-2">
+              <h2>CURRENCY DISPLAY</h2>
+              <p class="hint">The selector on the storefront and checkout changes displayed prices. <strong>Payment is always collected in MYR (RM)</strong>; converted amounts are indicative. Rates are 1 MYR = ? currency.</p>
+              <label class="field">DEFAULT CURRENCY
+                <select name="currency_default">
+                  <?php foreach (nnr_currencies($store) as $code => $meta): ?>
+                    <option value="<?= e($code) ?>" <?= ($store['currency']['default'] ?? 'MYR') === $code ? 'selected' : '' ?>><?= e($meta['label']) ?></option>
+                  <?php endforeach; ?>
+                </select>
               </label>
+              <div class="field-row currency-rates">
+                <?php foreach (nnr_currencies($store) as $code => $meta): ?>
+                  <?php if ($code === 'MYR') continue; ?>
+                  <label class="field">RATE · <?= e($code) ?>
+                    <input type="number" name="currency_rate_<?= e($code) ?>" min="0.0001" max="1000" step="0.0001" value="<?= e(number_format((float)$meta['rate'], 4)) ?>">
+                  </label>
+                <?php endforeach; ?>
+              </div>
+              <p class="hint">MYR rate is fixed at 1. Leave values as-is if you don't need live FX; users can still choose which currency to display.</p>
             </div>
 
             <div class="panel-card span-2">
@@ -182,6 +202,15 @@ $adminLerp = (float)($store['theme']['scroll_lerp'] ?? 0.1);
               <label class="field">HERO SUBHEADLINE
                 <textarea name="hero_subheadline" rows="2" maxlength="500"><?= e($store['hero']['subheadline']) ?></textarea>
               </label>
+              <div class="panel-card span-2" style="padding:0;border:0;background:transparent;">
+                <h2>STOREFRONT TEXT</h2>
+                <p class="hint">Edit the public storefront copy. Blank fields are allowed; unset fields fall back to defaults.</p>
+                <?php foreach (default_storefront() as $sfKey => $sfDefault): ?>
+                  <label class="field"><?= e(strtoupper(str_replace('_', ' ', $sfKey))) ?>
+                    <textarea name="storefront_<?= e($sfKey) ?>" rows="2" maxlength="300"><?= e((string)($store['storefront'][$sfKey] ?? $sfDefault)) ?></textarea>
+                  </label>
+                <?php endforeach; ?>
+              </div>
               <button type="submit" class="btn-accent save-btn">SAVE THEME &amp; SETTINGS &#8599;</button>
             </div>
           </div>
@@ -314,6 +343,7 @@ $adminLerp = (float)($store['theme']['scroll_lerp'] ?? 0.1);
         $epRedirect = trim((string)($ep['redirect_uri'] ?? '')) !== ''
             ? (string)$ep['redirect_uri'] : ep_default_redirect_uri();
         $epFormConfig = ep_quickform_config($ep);
+        $epZones = ep_shipping_zones($ep);
       ?>
       <section class="tab-panel" data-panel="easyparcel">
         <form id="easyparcel-form">
@@ -321,7 +351,7 @@ $adminLerp = (float)($store['theme']['scroll_lerp'] ?? 0.1);
           <div class="panel-grid">
             <div class="panel-card">
               <h2>OAUTH CONNECTION</h2>
-              <p class="hint">The on-site checkout uses the EasyParcel Open API. Credentials and tokens are stored in <code>data/store.json</code> and are never sent to the browser. The environment (Sandbox / Live) follows the account you authorize.</p>
+              <p class="hint">EasyParcel credentials let checkout quote and book the cheapest J&amp;T service automatically, and keep your hosted form's QR/success assets available. Orders are also saved locally for payment-receipt crosschecking. Credentials and tokens live in <code>data/store.json</code> and are never sent to the browser. The environment (Sandbox / Live) follows the account you authorize.</p>
               <label class="check-line"><input type="checkbox" name="enabled" value="1" <?= !empty($ep['enabled']) ? 'checked' : '' ?>> ENABLE ON-SITE EASYPARCEL CHECKOUT</label>
               <label class="field">CLIENT ID
                 <input type="text" name="client_id" maxlength="120" autocomplete="off" spellcheck="false"
@@ -390,7 +420,7 @@ $adminLerp = (float)($store['theme']['scroll_lerp'] ?? 0.1);
 
             <div class="panel-card">
               <h2>SENDER / PICKUP ADDRESS</h2>
-              <p class="hint">Used as the parcel origin for quotes and booking.</p>
+              <p class="hint">Used as the pickup origin when checkout books the J&amp;T shipment. If automatic booking fails, book it manually in EasyParcel.</p>
               <label class="field">NAME
                 <input type="text" name="sender_name" maxlength="100" value="<?= e($ep['sender']['name'] ?? '') ?>">
               </label>
@@ -429,6 +459,18 @@ $adminLerp = (float)($store['theme']['scroll_lerp'] ?? 0.1);
             </div>
 
             <div class="panel-card span-2">
+              <h2>FIXED J&amp;T PICKUP SHIPPING RATES</h2>
+              <p class="hint">Customers pick one of these four fixed zones. At checkout the server books the cheapest J&amp;T service in EasyParcel for the address, then saves the order here so the payment proof can be crosschecked.</p>
+              <div class="field-row">
+                <?php foreach ($epZones as $zoneId => $zone): ?>
+                  <label class="field"><?= e($zone['label']) ?> (RM)
+                    <input type="number" name="zone_price_<?= e($zoneId) ?>" min="0" max="100000" step="0.01" value="<?= e(number_format((float)$zone['price'], 2, '.', '')) ?>">
+                  </label>
+                <?php endforeach; ?>
+              </div>
+            </div>
+
+            <div class="panel-card span-2">
               <h2>PARCEL DEFAULTS</h2>
               <p class="hint">Applied to every checkout. Parcel value is always taken from the cart subtotal, never from the browser.</p>
               <div class="field-row">
@@ -455,7 +497,158 @@ $adminLerp = (float)($store['theme']['scroll_lerp'] ?? 0.1);
         </form>
       </section>
 
-      <!-- ---------- TAB 5: BACKUP ---------- -->
+      <!-- ---------- TAB 5: ORDERS / PAYMENT PROOFS ---------- -->
+      <section class="tab-panel" data-panel="orders">
+        <div class="panel-grid">
+          <div class="panel-card span-2">
+            <h2>ORDERS / PAYMENT PROOFS</h2>
+            <p class="hint">Every checkout is saved here and pushed to EasyParcel Quicksend → Orders for admin review - no AWB is printed at checkout. Open the proof, verify payment, review the order in EasyParcel, then book/pay/print there. Update the payment status below.</p>
+            <div class="btn-row order-toolbar">
+              <a class="btn-accent" href="https://app.easyparcel.com/quickform/orders" target="_blank" rel="noopener noreferrer">OPEN QUICKSEND ORDERS &#8599;</a>
+              <span class="order-count" id="order-count"><?= count($orders) ?> ORDER<?= count($orders) === 1 ? '' : 'S' ?> IN QUEUE</span>
+            </div>
+            <div class="order-filters">
+              <label class="field order-search-field">SEARCH ORDERS
+                <input type="search" id="order-search" placeholder="REFERENCE / NAME / EMAIL / AWB / ITEM…" autocomplete="off">
+              </label>
+              <label class="field order-view-field">ORDER VIEW
+                <select id="order-view">
+                  <option value="active" selected>ACTIVE</option>
+                  <option value="archived">ARCHIVED</option>
+                  <option value="all">ALL</option>
+                </select>
+              </label>
+            </div>
+
+            <?php if (empty($orders)): ?>
+              <div class="order-empty">
+                <strong>NO ORDERS YET.</strong>
+                <span>New checkouts will appear here with their payment receipt attached.</span>
+              </div>
+            <?php else: ?>
+              <div class="order-list">
+                <?php foreach ($orders as $order): ?>
+                  <?php
+                    $reference = (string)($order['reference'] ?? '');
+                    $statusKey = (string)($order['status'] ?? 'AWAITING_PAYMENT_REVIEW');
+                    $statusLabel = ep_order_statuses()[$statusKey] ?? $statusKey;
+                    $statusClass = strtolower(str_replace('_', '-', $statusKey));
+                    $receiver = is_array($order['receiver'] ?? null) ? $order['receiver'] : [];
+                    $address = implode(', ', array_filter([
+                        trim((string)($receiver['address_1'] ?? '')),
+                        trim((string)($receiver['address_2'] ?? '')),
+                        trim((string)($receiver['city'] ?? '')),
+                        trim((string)($receiver['state'] ?? '')),
+                        trim((string)($receiver['postcode'] ?? '')),
+                        trim((string)($order['country_name'] ?? ($receiver['country_code'] ?? ''))),
+                    ], static fn($v) => $v !== ''));
+                    $items = is_array($order['items'] ?? null) ? $order['items'] : [];
+                    $units = 0;
+                    $itemNames = [];
+                    foreach ($items as $item) {
+                        $units += (int)($item['qty'] ?? 0);
+                        $itemNames[] = (string)($item['name'] ?? 'ITEM') . ' ×' . (int)($item['qty'] ?? 1);
+                    }
+                    $proof = (string)($order['proof'] ?? '');
+                    $total = (float)($order['total'] ?? ((float)($order['subtotal'] ?? 0) + (float)($order['price'] ?? 0)));
+                    $created = (string)($order['created_at'] ?? '');
+                    try {
+                        if ($created !== '') $created = (new DateTimeImmutable($created))->format('d M Y · H:i');
+                    } catch (Throwable $e) {
+                        // Keep raw date.
+                    }
+                    $awbStatus = (string)($order['awb_status'] ?? '');
+                    $awbLabel = ['BOOKED' => 'AWB BOOKED', 'FAILED' => 'AWB FAILED', 'MANUAL' => 'BOOK MANUALLY', 'PENDING_REVIEW' => 'PENDING REVIEW'][$awbStatus] ?? 'AWB PENDING';
+                    $awbClass = strtolower($awbStatus !== '' ? $awbStatus : 'pending');
+                    $orderNumber = trim((string)($order['order_number'] ?? ''));
+                    $parcelNumber = trim((string)($order['parcel_number'] ?? ''));
+                    $awbError = trim((string)($order['awb_error'] ?? ''));
+                    $epPrice = (float)($order['easyparcel_price'] ?? 0);
+                    $trackingUrl = trim((string)($order['tracking_url'] ?? ''));
+                    if ($trackingUrl === '' && $parcelNumber !== '') {
+                        $trackingUrl = 'https://www.easyparcel.my/?ac=EPCheckParcel&parcel=' . rawurlencode($parcelNumber);
+                    }
+                    $awbUrl = trim((string)($order['awb_url'] ?? ''));
+                    $archived = !empty($order['archived']);
+                  ?>
+                  <article class="order-card<?= $archived ? ' is-archived' : '' ?>" data-order="<?= e($reference) ?>" data-archived="<?= $archived ? '1' : '0' ?>">
+                    <header class="order-card-head">
+                      <div class="order-ref">
+                        <span>ORDER REFERENCE</span>
+                        <strong><?= e($reference) ?></strong>
+                        <small><?= e($created) ?></small>
+                      </div>
+                      <span class="order-badges">
+                        <span class="order-status status-<?= e($statusClass) ?>"><?= e($statusLabel) ?></span>
+                        <span class="order-awb awb-<?= e($awbClass) ?>"><?= e($awbLabel) ?></span>
+                      </span>
+                    </header>
+
+                    <div class="order-card-body">
+                      <div class="order-details">
+                        <div class="order-detail"><span>CUSTOMER</span><strong><?= e($order['recipient'] ?? '—') ?></strong><small><?= e(($order['phone'] ?? '') . ' · ' . ($order['email'] ?? '')) ?></small></div>
+                        <div class="order-detail"><span>DELIVER TO</span><strong><?= e($address !== '' ? $address : '—') ?></strong><small><?= e($order['shipping_label'] ?? '') ?> · <?= e($order['courier'] ?? 'J&T PICKUP') ?></small></div>
+                        <div class="order-detail"><span>PAYMENT</span><strong>RM <?= e(number_format($total, 2)) ?></strong><small><?= e(strtoupper(str_replace('_', ' ', (string)($order['payment_method'] ?? '')))) ?> · <?= (int)$units ?> ITEM<?= $units === 1 ? '' : 'S' ?></small></div>
+                        <div class="order-detail"><span>ITEMS</span><strong><?= e(mb_substr(implode(' / ', $itemNames), 0, 120) ?: '—') ?></strong><small>SHIPPING RM <?= e(number_format((float)($order['price'] ?? 0), 2)) ?></small></div>
+                        <div class="order-detail">
+                          <span>EASYPARCEL / AWB</span>
+                          <strong><?= e($orderNumber !== '' ? $orderNumber : '—') ?> · <?= e($parcelNumber !== '' ? $parcelNumber : 'NOT BOOKED') ?></strong>
+                          <small><?= $awbError !== '' ? 'ERROR: ' . e(mb_substr($awbError, 0, 130)) : ($epPrice > 0 ? 'EASYPARCEL COST RM ' . e(number_format($epPrice, 2)) : 'EASYPARCEL COST —') ?></small>
+                        </div>
+                      </div>
+                      <div class="order-proof-box">
+                        <span>PAYMENT PROOF</span>
+                        <?php if ($proof !== ''): ?>
+                          <a href="<?= e($proof) ?>" target="_blank" rel="noopener noreferrer" class="order-proof">
+                            <img src="<?= e($proof) ?>" alt="Payment proof for <?= e($reference) ?>" loading="lazy">
+                          </a>
+                          <a class="order-proof-link" href="<?= e($proof) ?>" target="_blank" rel="noopener noreferrer">OPEN FULL IMAGE &#8599;</a>
+                        <?php else: ?>
+                          <div class="order-proof order-proof-empty">NO PROOF</div>
+                        <?php endif; ?>
+                      </div>
+                    </div>
+
+                    <footer class="order-card-actions">
+                      <a class="ghost-btn" href="api.php?action=ep_receipt_pdf&amp;ref=<?= e(rawurlencode($reference)) ?>">RECEIPT PDF &#8595;</a>
+                      <?php if ($awbStatus === '' || $awbStatus === 'FAILED'): ?>
+                        <button type="button" class="btn-accent order-book" data-reference="<?= e($reference) ?>"><?= $awbStatus === 'FAILED' ? 'RETRY EASYPARCEL BOOKING' : 'BOOK IN EASYPARCEL' ?></button>
+                      <?php endif; ?>
+                      <?php if ($trackingUrl !== ''): ?>
+                        <a class="ghost-btn" target="_blank" rel="noopener noreferrer" href="<?= e($trackingUrl) ?>">TRACK PARCEL &#8599;</a>
+                      <?php endif; ?>
+                      <?php if ($awbUrl !== ''): ?>
+                        <a class="ghost-btn" target="_blank" rel="noopener noreferrer" href="<?= e($awbUrl) ?>">AWB PDF &#8599;</a>
+                      <?php endif; ?>
+                      <?php if ($statusKey !== 'PAYMENT_VERIFIED' && $statusKey !== 'DISPATCHED'): ?>
+                        <button type="button" class="btn-accent order-action" data-reference="<?= e($reference) ?>" data-status="PAYMENT_VERIFIED">MARK PAYMENT VERIFIED</button>
+                      <?php endif; ?>
+                      <?php if ($statusKey === 'PAYMENT_VERIFIED'): ?>
+                        <button type="button" class="btn-accent order-action" data-reference="<?= e($reference) ?>" data-status="DISPATCHED">MARK DISPATCHED</button>
+                      <?php endif; ?>
+                      <?php if ($statusKey !== 'AWAITING_PAYMENT_REVIEW'): ?>
+                        <button type="button" class="ghost-btn order-action" data-reference="<?= e($reference) ?>" data-status="AWAITING_PAYMENT_REVIEW">REOPEN REVIEW</button>
+                      <?php endif; ?>
+                      <?php if ($statusKey !== 'CANCELLED'): ?>
+                        <button type="button" class="ghost-btn order-action order-cancel" data-reference="<?= e($reference) ?>" data-status="CANCELLED">CANCEL</button>
+                      <?php endif; ?>
+                      <span class="order-action-separator" aria-hidden="true"></span>
+                      <?php if ($archived): ?>
+                        <button type="button" class="ghost-btn order-restore" data-reference="<?= e($reference) ?>">RESTORE ORDER</button>
+                      <?php else: ?>
+                        <button type="button" class="ghost-btn order-archive" data-reference="<?= e($reference) ?>">ARCHIVE ORDER</button>
+                      <?php endif; ?>
+                      <button type="button" class="danger-btn order-delete" data-reference="<?= e($reference) ?>">DELETE ORDER</button>
+                    </footer>
+                  </article>
+                <?php endforeach; ?>
+              </div>
+            <?php endif; ?>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- TAB 6: BACKUP ---------- -->
       <section class="tab-panel" data-panel="backup">
         <div class="panel-grid">
           <div class="panel-card">

@@ -193,6 +193,36 @@ button { cursor: pointer; background: none; border: none; }
   white-space: nowrap;
 }
 .admin-nav-btn:hover { background: var(--bg-surface-hover); border-color: var(--accent-color); color: var(--accent-color); }
+
+/* Currency display switcher */
+.currency-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: .12em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.currency-switch-label { color: var(--text-muted); }
+.currency-switch select {
+  appearance: none;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: .12em;
+  padding: 8px 28px 8px 10px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23A1A1AA' fill='none'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+}
+.currency-switch select:focus { border-color: var(--accent-color); outline: 1px solid var(--accent-color); outline-offset: 1px; }
+.currency-switch select:hover { border-color: var(--accent-color); color: var(--text-primary); }
+
 .scroll-progress {
   position: absolute;
   bottom: -1px; left: 0;
@@ -767,6 +797,8 @@ body.flash-mode .garment-hotspots { filter: drop-shadow(0 0 10px var(--accent-co
   .scroll-hud { display: none; }
   .nav-right { gap: 0; }
   .nav-right .admin-nav-btn { display: none; }
+  .nav-right .currency-switch-label { display: none; }
+  .nav-right .currency-switch select { padding: 8px 26px 8px 8px; font-size: 10px; }
   .wordmark { justify-self: center; }
   .wordmark-top { font-size: 15px; }
   .admin-nav-btn, .bag-btn { padding: 8px 9px; font-size: 10px; }

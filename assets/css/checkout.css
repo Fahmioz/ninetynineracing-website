@@ -68,6 +68,8 @@
   transition: color 0.2s ease;
 }
 .co-back-link:hover { color: var(--accent-color); }
+.co-header .currency-switch select { height: 34px; padding: 7px 26px 7px 9px; }
+.co-header .currency-switch-label { display: none; }
 .co-progress-line {
   position: absolute;
   bottom: -1px;
@@ -191,6 +193,7 @@
 }
 .co-span-2 { grid-column: 1 / -1; }
 .co-optional { color: var(--text-muted); font-size: 9px; }
+.co-field-hint { color: var(--text-muted); font-size: 10px; letter-spacing: 0; line-height: 1.5; }
 .co-field input,
 .co-field select {
   width: 100%;
@@ -399,6 +402,8 @@
   font-weight: 800;
   color: var(--accent-color);
 }
+.co-total-base { display: block; padding: 6px 22px 0; text-align: right; color: var(--text-muted); font-family: var(--font-mono); font-size: 10px; letter-spacing: .08em; }
+.co-money-base { display: block; color: var(--text-muted); font-size: 11px; letter-spacing: 0; }
 .co-summary-note {
   padding: 0 22px 18px;
   font-family: var(--font-mono);
@@ -549,13 +554,16 @@
   font-size: 10px;
   letter-spacing: 0.14em;
   color: var(--text-secondary);
+  flex-wrap: wrap;
 }
+.co-pay-total em { font-style: normal; color: var(--accent-color); }
 .co-pay-total strong {
   font-family: var(--font-display);
   font-size: 28px;
   color: var(--accent-color);
   letter-spacing: 0;
 }
+.co-pay-total-alt { flex-basis: 100%; text-align: right; color: var(--text-muted); font-size: 11px; letter-spacing: .06em; }
 .co-qr-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -669,6 +677,54 @@
 }
 .co-qr-lightbox-done:hover { filter: brightness(1.15); }
 
+/* ---------- Fixed shipping zones ---------- */
+.co-zone-note {
+  padding: 18px 22px 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.7;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+.co-zone-footnote {
+  padding: 0 22px 18px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.7;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+.co-zone .co-rate-body span {
+  max-width: 52ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.co-form-note {
+  margin: 0 22px 22px;
+  padding: 12px 14px;
+  border-left: 2px solid var(--accent-color);
+  background: var(--bg-primary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.7;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+.co-confirm-note {
+  max-width: 760px;
+  margin: -18px auto 34px;
+  padding: 14px 18px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.8;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+.co-status-pending { color: var(--accent-color); }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 960px) {
   .co-layout { grid-template-columns: 1fr; }
@@ -678,6 +734,7 @@
 @media (max-width: 640px) {
   .co-header-inner { padding: 0 18px; }
   .co-header-status { display: none; }
+  .co-header .currency-switch select { max-width: 96px; font-size: 10px; }
   .co-main { padding: 36px 18px 72px; }
   .co-field-grid { grid-template-columns: 1fr; padding: 20px 16px; }
   .co-span-2 { grid-column: auto; }

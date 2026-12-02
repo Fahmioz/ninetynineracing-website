@@ -10,6 +10,7 @@ no_store_headers();
 if (!isset($store)) {
     $store = read_store();
 }
+nnr_currency_boot($store);
 $accent = $store['theme']['accent_color'] ?? '#E10600';
 $contrast = compute_contrast($accent);
 $announcement = $store['theme']['announcement'] ?? 'NINETYNINERACING // DROP 01 AVAILABLE NOW';
@@ -102,6 +103,7 @@ $csrf = csrf_token();
 
     <div class="nav-right">
       <span class="scroll-hud" id="scroll-hud" aria-live="off">DEPTH // 00% · HERO</span>
+      <?= nnr_currency_select_html('nav-currency', $store) ?>
       <a href="admin.php" class="admin-nav-btn" aria-label="<?= admin_logged_in() ? 'Open admin dashboard' : 'Admin login' ?>"><?= admin_logged_in() ? 'ADMIN' : 'LOGIN' ?></a>
       <button class="bag-btn" id="bag-btn" type="button" aria-label="Open bag">BAG <span id="bag-count">[0]</span></button>
     </div>
@@ -119,3 +121,4 @@ $csrf = csrf_token();
   </a>
   <div class="mobile-menu-note"><span>RIDE AFTER DARK</span><span>NNR // EST. 2024</span></div>
 </nav>
+<script src="<?= asset_url('assets/js/currency.js') ?>"></script>

@@ -245,16 +245,16 @@
         }
     ],
     "subscribers": [],
-    "updated_at": "2026-12-01T20:01:49+00:00",
+    "updated_at": "2026-12-02T02:23:35+00:00",
     "easyparcel": {
         "enabled": true,
         "client_id": "d1e40937-e0b4-4603-bff9-c0a87469c89f",
         "client_secret": "690e8e58-71be-4acf-a372-6aab941882ed",
         "redirect_uri": "http://localhost:8000/ep-callback.php",
-        "access_token": "eyJhbGciOiJIUzI1NiJ9.eyJhcHAiOnsiY2xpZW50X2lkIjoiZDFlNDA5MzctZTBiNC00NjAzLWJmZjktYzBhODc0NjljODlmIn0sInVzZXIiOnsiaWQiOiJjZDU5YzE4Yjc0ZTdlOGU3OWVmYjM5NjVjN2Q1MDg1MUZkZXJPUkFqVlRLdDc0SmhkZjl1ZWc9PSIsImVhc3lfYWNjb3VudF9pZCI6ImMyZTM3MjUzLWQ1NDctNGMxMC05NDJiLWVhMjQ1NDM2NGZkNSIsImFjY291bnRfaWQiOiIxMTAwNTQwNyJ9LCJhY2NvdW50X2FwcF91dWlkIjoiYmY1NGZlMmQtZDAyMi00ZDQ2LWFmYjgtOTFkZjFhYmVkOTBhIiwiaWF0IjoxNzk2MTQxOTA4LCJpc3MiOiJlYXN5cGFyY2VsIiwiYXVkIjoiZWFzeXBhcmNlbCIsImV4cCI6MTc5NjE3NzkwOH0.GJMZjaRSuBtKR22JhF2iJU4UdcyTQJFlozyfsEGPVMg",
-        "refresh_token": "ead95520c1797f3b0119d5acddd23e6abc3fc76290563e2468f34d7e1ed9c41a",
-        "token_expires_at": 1796177848,
-        "refresh_token_expires_at": 1827699508,
+        "access_token": "eyJhbGciOiJIUzI1NiJ9.eyJhcHAiOnsiY2xpZW50X2lkIjoiZDFlNDA5MzctZTBiNC00NjAzLWJmZjktYzBhODc0NjljODlmIn0sInVzZXIiOnsiaWQiOiI3NDI2MTc0NGUwNzVhM2QzYjViNzRmN2RiZjdkNzNmY3hjRzVEYXY5MGFZL2ZDUng1MFpIRnc9PSIsImVhc3lfYWNjb3VudF9pZCI6ImMyZTM3MjUzLWQ1NDctNGMxMC05NDJiLWVhMjQ1NDM2NGZkNSIsImFjY291bnRfaWQiOiIxMTAwNTQwNyJ9LCJhY2NvdW50X2FwcF91dWlkIjoiYmY1NGZlMmQtZDAyMi00ZDQ2LWFmYjgtOTFkZjFhYmVkOTBhIiwiaWF0IjoxNzk2MTc4MjE1LCJpc3MiOiJlYXN5cGFyY2VsIiwiYXVkIjoiZWFzeXBhcmNlbCIsImV4cCI6MTc5NjIxNDIxNX0.Dn7PGwb9iF2vjwTKC_6ONOmaq7tkGQyrRbvulJXA1jQ",
+        "refresh_token": "fe44025c15f1eff3592b41cf335aa2fa4e0894942ad835d036145a499d560bac",
+        "token_expires_at": 1796214155,
+        "refresh_token_expires_at": 1827735815,
         "quickform_uuid": "156a97b3-9e9b-47f2-ae5f-7c266dec9065",
         "quickform_url": "https://go.easyparcel.com/MOZFrR",
         "form": {
@@ -283,6 +283,12 @@
             "width": 10,
             "height": 10
         },
-        "collect_date_offset": 1
+        "collect_date_offset": 1,
+        "shipping_rates": {
+            "peninsular": 10,
+            "east_malaysia": 26,
+            "singapore_brunei": 35,
+            "overseas": 120
+        }
     }
 }

@@ -107,7 +107,7 @@
   var titles = {
     theme: 'THEME & DYNAMIC SCROLL', products: 'PRODUCT CATALOG MANAGER',
     media: 'MAIN PAGE MEDIA MANAGER', easyparcel: 'EASYPARCEL SHIPPING',
-    backup: 'BACKUP, SUBSCRIBERS & RESET'
+    orders: 'ORDERS & PAYMENT PROOFS', backup: 'BACKUP, SUBSCRIBERS & RESET'
   };
   function activateTab(name) {
     sideLinks.forEach(function (l) { l.classList.toggle('active', l.dataset.tab === name); });
@@ -232,6 +232,105 @@
     busy(epDisconnect, post('ep_oauth_disconnect', new FormData()), 'DISCONNECTING…').then(function (res) {
       if (res.ok) window.location.reload();
       else msg(out, 'DISCONNECT FAILED: ' + (res.error || 'UNKNOWN'), true);
+    });
+  });
+
+  /* ---------------- Order review queue ---------------- */
+  Array.prototype.slice.call(document.querySelectorAll('.order-action')).forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var reference = btn.dataset.reference || '';
+      var nextStatus = btn.dataset.status || '';
+      if (!reference || !nextStatus) return;
+      if (nextStatus === 'CANCELLED' && !window.confirm('Cancel order ' + reference + '? This keeps it in the list but marks it cancelled.')) {
+        return;
+      }
+      var fd = new FormData();
+      fd.append('reference', reference);
+      fd.append('status', nextStatus);
+      busy(btn, post('order_status', fd), 'UPDATING ORDER…').then(function (res) {
+        if (res.ok) {
+          status('SAVED ✓');
+          reloadWithTab('orders');
+        } else {
+          status('FAILED: ' + (res.error || 'UNKNOWN'));
+        }
+      }).catch(function () {
+        status('NETWORK ERROR');
+      });
+    });
+  });
+
+  /* ---------------- Order search + active/archived view ---------------- */
+  var orderSearch = document.getElementById('order-search');
+  var orderView = document.getElementById('order-view');
+  var orderCount = document.getElementById('order-count');
+  var orderCards = Array.prototype.slice.call(document.querySelectorAll('.order-card'));
+  function filterOrders() {
+    var q = (orderSearch ? orderSearch.value : '').toLowerCase().trim();
+    var view = orderView ? orderView.value : 'active';
+    var shown = 0;
+    orderCards.forEach(function (card) {
+      var archived = card.dataset.archived === '1';
+      var viewMatch = view === 'all' || (view === 'archived' ? archived : !archived);
+      var text = (card.textContent || '').toLowerCase();
+      var searchMatch = q === '' || text.indexOf(q) !== -1;
+      var match = viewMatch && searchMatch;
+      card.hidden = !match;
+      if (match) shown++;
+    });
+    if (orderCount) orderCount.textContent = shown + ' ORDER' + (shown === 1 ? '' : 'S') + ' SHOWN';
+  }
+  if (orderSearch) orderSearch.addEventListener('input', filterOrders);
+  if (orderView) orderView.addEventListener('change', filterOrders);
+  filterOrders();
+
+  /* ---------------- Archive / restore / delete local order ---------------- */
+  Array.prototype.slice.call(document.querySelectorAll('.order-archive, .order-restore')).forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var reference = btn.dataset.reference || '';
+      if (!reference) return;
+      var archived = btn.classList.contains('order-archive');
+      var fd = new FormData();
+      fd.append('reference', reference);
+      fd.append('archived', archived ? '1' : '0');
+      busy(btn, post('order_archive', fd), archived ? 'ARCHIVING ORDER…' : 'RESTORING ORDER…').then(function (res) {
+        if (res.ok) { status(archived ? 'ORDER ARCHIVED ✓' : 'ORDER RESTORED ✓'); reloadWithTab('orders'); }
+        else { status('FAILED: ' + (res.error || 'UNKNOWN')); }
+      }).catch(function () { status('NETWORK ERROR'); });
+    });
+  });
+  Array.prototype.slice.call(document.querySelectorAll('.order-delete')).forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var reference = btn.dataset.reference || '';
+      if (!reference) return;
+      if (!window.confirm('Permanently delete order ' + reference + '?\\n\\nThis removes the local order/proof record. It does NOT cancel any EasyParcel booking.')) return;
+      var fd = new FormData();
+      fd.append('reference', reference);
+      busy(btn, post('order_delete', fd), 'DELETING ORDER…').then(function (res) {
+        if (res.ok) { status('ORDER DELETED ✓'); reloadWithTab('orders'); }
+        else { status('FAILED: ' + (res.error || 'UNKNOWN')); }
+      }).catch(function () { status('NETWORK ERROR'); });
+    });
+  });
+
+  /* ---------------- Retry an EasyParcel booking ---------------- */
+  Array.prototype.slice.call(document.querySelectorAll('.order-book')).forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var reference = btn.dataset.reference || '';
+      if (!reference) return;
+      if (!window.confirm('Send ' + reference + ' to EasyParcel for booking now?')) return;
+      var fd = new FormData();
+      fd.append('reference', reference);
+      busy(btn, post('order_book_awb', fd), 'BOOKING WITH EASYPARCEL…').then(function (res) {
+        if (res.ok) {
+          status(res.awb_status === 'BOOKED' ? 'AWB BOOKED ✓' : 'BOOKING ATTEMPTED — CHECK STATUS');
+          reloadWithTab('orders');
+        } else {
+          status('BOOKING FAILED: ' + (res.error || 'UNKNOWN'));
+        }
+      }).catch(function () {
+        status('NETWORK ERROR');
+      });
     });
   });
 

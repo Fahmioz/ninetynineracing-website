@@ -5,7 +5,9 @@
 require_once __DIR__ . '/includes/config.php'; // session_start() runs here, before any output.
 require_once __DIR__ . '/includes/storage.php';
 require_once __DIR__ . '/includes/easyparcel.php';
+require_once __DIR__ . '/includes/booking.php';
 require_once __DIR__ . '/includes/pdf.php';
+require_once __DIR__ . '/includes/receipt.php';
 
 $action = $_POST['action'] ?? $_GET['action'] ?? '';
 
@@ -22,29 +24,7 @@ function ep_cart_subtotal(): float
 /** Build the Open API `item` array from the PHP session cart (server-side prices). */
 function ep_cart_items(array $settings): array
 {
-    $parcel = $settings['parcel'];
-    $units = 0;
-    foreach (($_SESSION['cart'] ?? []) as $item) {
-        $units += (int)($item['qty'] ?? 0);
-    }
-    $units = max(1, $units);
-    $weight = round(max(0.01, (float)($parcel['weight'] ?? 0.5)) / $units, 3);
-
-    $items = [];
-    foreach (($_SESSION['cart'] ?? []) as $item) {
-        $content = trim((string)($item['sku'] ?? '') . ' ' . (string)($item['name'] ?? 'NNR APPAREL'));
-        $items[] = [
-            'content' => mb_substr($content, 0, 80),
-            'weight' => $weight,
-            'height' => (float)($parcel['height'] ?? 10),
-            'length' => (float)($parcel['length'] ?? 30),
-            'width' => (float)($parcel['width'] ?? 25),
-            'currency_code' => 'MYR',
-            'value' => round((float)($item['price'] ?? 0), 2),
-            'quantity' => (int)($item['qty'] ?? 1),
-        ];
-    }
-    return $items;
+    return ep_order_items(array_values($_SESSION['cart'] ?? []), $settings);
 }
 
 /**
@@ -101,10 +81,101 @@ function ep_validate_delivery(array $src): array
     ], ''];
 }
 
-function ep_collection_date(array $settings): string
+/**
+ * Validate the checkout address for the no-AWB order queue. Malaysian
+ * addresses keep the strict postcode format; SG / Brunei / overseas accept
+ * their local formats because the admin books the shipment manually.
+ *
+ * @return array{0:?array,1:string} [fields, error]
+ */
+function ep_validate_order_delivery(array $src): array
 {
-    $offset = max(0, min(14, (int)($settings['collect_date_offset'] ?? 1)));
-    return date('Y-m-d', strtotime('+' . $offset . ' day'));
+    $name = trim(mb_substr((string)($src['receiver_name'] ?? ''), 0, 100));
+    if (mb_strlen($name) < 2) return [null, 'INVALID_NAME'];
+
+    $phone = preg_replace('/[^0-9]/', '', (string)($src['receiver_phone'] ?? ''));
+    if (strlen($phone) < 7 || strlen($phone) > 14) return [null, 'INVALID_PHONE'];
+
+    $email = trim(mb_substr((string)($src['receiver_email'] ?? ''), 0, 150));
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return [null, 'INVALID_EMAIL'];
+
+    $addr1 = trim(mb_substr((string)($src['receiver_addr1'] ?? ''), 0, 150));
+    if (mb_strlen($addr1) < 3) return [null, 'INVALID_ADDRESS'];
+    $addr2 = trim(mb_substr((string)($src['receiver_addr2'] ?? ''), 0, 150));
+
+    $city = trim(mb_substr((string)($src['receiver_city'] ?? ''), 0, 80));
+    if (mb_strlen($city) < 2) return [null, 'INVALID_CITY'];
+
+    $state = trim(mb_substr((string)($src['receiver_state'] ?? ''), 0, 60));
+    if ($state === 'OTHER') {
+        $otherState = trim(mb_substr((string)($src['receiver_state_other'] ?? ''), 0, 60));
+        if (mb_strlen($otherState) < 2) return [null, 'INVALID_STATE'];
+        $state = $otherState;
+    }
+    if (mb_strlen($state) < 2) return [null, 'INVALID_STATE'];
+
+    $country = strtoupper(trim((string)($src['receiver_country'] ?? 'MY')));
+    $countries = ep_countries();
+    if (!isset($countries[$country])) return [null, 'INVALID_COUNTRY'];
+
+    if ($country === 'OTHER') {
+        $otherCountry = trim(mb_substr((string)($src['receiver_country_other'] ?? ''), 0, 80));
+        if (mb_strlen($otherCountry) < 2) return [null, 'INVALID_COUNTRY_NAME'];
+        $countryName = $otherCountry;
+    } else {
+        $countryName = $countries[$country];
+    }
+
+    $code = trim(mb_substr((string)($src['receiver_postcode'] ?? ''), 0, 12));
+    if ($country === 'MY') {
+        if (!preg_match('/^[0-9]{4,5}$/', $code)) return [null, 'INVALID_POSTCODE'];
+    } elseif (!preg_match('/^[A-Za-z0-9][A-Za-z0-9 -]{2,15}$/', $code)) {
+        return [null, 'INVALID_POSTCODE'];
+    }
+
+    $company = trim(mb_substr((string)($src['receiver_company'] ?? ''), 0, 60));
+
+    // Malayisan states must match the Open API subdivision codes for booking.
+    $stateCanonical = $state;
+    if ($country === 'MY') {
+        foreach (ep_malaysian_states() as $candidate) {
+            if (strcasecmp($candidate, $state) === 0) { $stateCanonical = $candidate; break; }
+        }
+    }
+    $subdivision = ep_province_code($country, $country === 'MY' ? $stateCanonical : $state);
+    $phoneCountry = strtoupper(trim((string)($src['receiver_phone_country_code'] ?? '')));
+    if ($phoneCountry === '') $phoneCountry = $country === 'OTHER' ? 'MY' : $country;
+    $phoneCountries = [];
+    foreach (ep_phone_country_codes() as $phoneRow) $phoneCountries[strtoupper((string)($phoneRow['code'] ?? ''))] = true;
+    if (!isset($phoneCountries[$phoneCountry])) $phoneCountry = $country === 'OTHER' ? 'MY' : $country;
+
+    return [[
+        'name' => $name,
+        'company' => $company,
+        'phone' => $phone,
+        'email' => $email,
+        'address_1' => $addr1,
+        'address_2' => $addr2,
+        'city' => $city,
+        'state' => $stateCanonical,
+        'postcode' => $code,
+        'country' => $country,
+        'country_name' => $countryName,
+        'receiver' => [
+            'name' => $name,
+            'company' => $company,
+            'phone_number_country_code' => $phoneCountry,
+            'phone_number' => $phone,
+            'email' => $email,
+            'address_1' => $addr1,
+            'address_2' => $addr2,
+            'postcode' => $code,
+            'city' => $city,
+            'state' => $stateCanonical,
+            'subdivision_code' => $subdivision,
+            'country_code' => $country === 'OTHER' ? '' : $country,
+        ],
+    ], ''];
 }
 
 /** Save the uploaded payment receipt (base64 data URL) and return its path. */
@@ -131,31 +202,6 @@ function ep_payment_proof(array $src): array
     if (file_put_contents($path, $binary) === false) return ['', 'PROOF_SAVE_FAILED'];
     @chmod($path, 0644);
     return ['uploads/proofs/' . $filename, ''];
-}
-
-/** Sender object shared by rate quotes and order submission. */
-function ep_sender(array $settings): array
-{
-    $sender = $settings['sender'];
-    // Self-heal: if pickup phone/address was never filled in, use the
-    // connected EasyParcel account's default pickup address.
-    if (trim((string)($sender['phone_number'] ?? '')) === '' || trim((string)($sender['address_1'] ?? '')) === '') {
-        $pickup = ep_account_pickup($settings);
-        if (!empty($pickup)) $sender = array_merge($sender, $pickup);
-    }
-    return [
-        'name' => (string)($sender['name'] ?? 'NINETYNINERACING'),
-        'company' => (string)($sender['company'] ?? 'NINETYNINERACING'),
-        'phone_number_country_code' => 'MY',
-        'phone_number' => preg_replace('/[^0-9]/', '', (string)($sender['phone_number'] ?? '')),
-        'email' => (string)($sender['email'] ?? ''),
-        'address_1' => (string)($sender['address_1'] ?? ''),
-        'address_2' => (string)($sender['address_2'] ?? ''),
-        'postcode' => (string)($sender['postcode'] ?? ''),
-        'city' => (string)($sender['city'] ?? ''),
-        'subdivision_code' => ep_state_code((string)($sender['state'] ?? '')),
-        'country_code' => 'MY',
-    ];
 }
 
 /* ---------------- Public: live EasyParcel courier rates ---------------- */
@@ -209,20 +255,57 @@ if ($action === 'ep_rates') {
     ]);
 }
 
-/* ---------------- Public: place the EasyParcel order ---------------- */
+/* ---------------- Public: book in EasyParcel + save for payment review ---------------- */
 if ($action === 'ep_place_order') {
     require_post();
     if (!csrf_valid()) json_response(['ok' => false, 'error' => 'INVALID_CSRF'], 403);
-    if (empty($_SESSION['cart'])) json_response(['ok' => false, 'error' => 'EMPTY_CART'], 400);
+
+    // If a previous request saved + cleared the cart but its response was lost,
+    // allow a retry to collect the already-created order instead of EMPTY_CART.
+    if (empty($_SESSION['cart'])) {
+        $retryReference = (string)($_SESSION['ep_checkout_ref'] ?? '');
+        $existingOrder = $retryReference !== '' ? find_order($retryReference) : null;
+        if (is_array($existingOrder)) {
+            $_SESSION['ep_last_order'] = $existingOrder;
+            unset($_SESSION['ep_checkout_ref'], $_SESSION['ep_booking_key'], $_SESSION['ep_checkout_hash']);
+            json_response(['ok' => true, 'order' => $existingOrder, 'duplicate' => true]);
+        }
+        json_response(['ok' => false, 'error' => 'EMPTY_CART'], 400);
+    }
+
+    // A retry after a lost response must not create a second order or AWB.
+    // The reference/booking key are stable for this cart until success.
+    $cartHash = hash('sha256', json_encode(array_values($_SESSION['cart'])));
+    if (($_SESSION['ep_checkout_hash'] ?? '') !== $cartHash) {
+        unset($_SESSION['ep_checkout_ref'], $_SESSION['ep_booking_key']);
+        $_SESSION['ep_checkout_hash'] = $cartHash;
+    }
+    if (empty($_SESSION['ep_checkout_ref'])) {
+        $_SESSION['ep_checkout_ref'] = 'NNR-' . strtoupper(bin2hex(random_bytes(3)));
+    }
+    $reference = (string)$_SESSION['ep_checkout_ref'];
+
+    $existingOrder = find_order($reference);
+    if (is_array($existingOrder)) {
+        $_SESSION['ep_last_order'] = $existingOrder;
+        unset($_SESSION['cart'], $_SESSION['ep_checkout_ref'], $_SESSION['ep_booking_key'], $_SESSION['ep_checkout_hash']);
+        json_response(['ok' => true, 'order' => $existingOrder, 'duplicate' => true]);
+    }
+    if (empty($_SESSION['ep_booking_key'])) {
+        $_SESSION['ep_booking_key'] = ep_booking_key();
+    }
+    $bookingKey = (string)$_SESSION['ep_booking_key'];
 
     $settings = ep_settings();
-    if (!ep_configured($settings)) json_response(['ok' => false, 'error' => 'NOT_CONFIGURED'], 403);
+    if (empty($settings['enabled'])) json_response(['ok' => false, 'error' => 'CHECKOUT_DISABLED'], 403);
 
-    [$delivery, $error] = ep_validate_delivery($_POST);
+    [$delivery, $error] = ep_validate_order_delivery($_POST);
     if ($error !== '') json_response(['ok' => false, 'error' => $error], 400);
 
-    $serviceId = strtoupper(preg_replace('/[^A-Za-z0-9_-]/', '', (string)($_POST['service_id'] ?? '')));
-    if ($serviceId === '' || strlen($serviceId) > 20) json_response(['ok' => false, 'error' => 'INVALID_SERVICE'], 400);
+    $zones = ep_shipping_zones($settings);
+    $zoneId = (string)($_POST['shipping_zone'] ?? '');
+    if (!isset($zones[$zoneId])) json_response(['ok' => false, 'error' => 'INVALID_SHIPPING_ZONE'], 400);
+    $zone = $zones[$zoneId];
 
     $paymentMethod = (string)($_POST['payment_method'] ?? '');
     if (!in_array($paymentMethod, ['tng_qr', 'duitnow_qr'], true)) {
@@ -231,173 +314,116 @@ if ($action === 'ep_place_order') {
     [$proofPath, $proofError] = ep_payment_proof($_POST);
     if ($proofError !== '') json_response(['ok' => false, 'error' => $proofError], 400);
 
-    $sender = ep_sender($settings);
-    if ($sender['postcode'] === '') json_response(['ok' => false, 'error' => 'SENDER_NOT_CONFIGURED'], 400);
-
-    $token = ep_access_token($settings);
-    if (!$token['ok']) json_response(['ok' => false, 'error' => $token['error']], 401);
-
-    // Same key until success so a retry cannot double-book the parcel.
-    if (empty($_SESSION['ep_idempotency_key'])) {
-        $_SESSION['ep_idempotency_key'] = sprintf(
-            '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
-            random_int(0, 0xffff), random_int(0, 0xffff),
-            random_int(0, 0xffff), random_int(0, 0x0fff) | 0x4000,
-            random_int(0, 0x3fff) | 0x8000,
-            random_int(0, 0xffff), random_int(0, 0xffff), random_int(0, 0xffff)
-        );
-    }
-
-    $reference = 'NNR-' . strtoupper(bin2hex(random_bytes(3)));
     $subtotal = ep_cart_subtotal();
-    $parcel = $settings['parcel'];
+    $shipping = round((float)$zone['price'], 2);
 
-    $payload = ['shipment' => [[
+    $order = [
         'reference' => $reference,
-        'customer_reference_no' => $reference . ' | ' . strtoupper($paymentMethod) . ' | PAID',
-        'service_id' => $serviceId,
-        'collection_date' => ep_collection_date($settings),
-        'weight' => max(0.01, min(50, (float)($parcel['weight'] ?? 0.5))),
-        'height' => max(1, min(200, (float)($parcel['height'] ?? 10))),
-        'length' => max(1, min(200, (float)($parcel['length'] ?? 30))),
-        'width' => max(1, min(200, (float)($parcel['width'] ?? 25))),
-        'item' => ep_cart_items($settings),
-        'sender' => $sender,
-        'receiver' => $delivery['receiver'],
-        'feature' => [
-            'sms_tracking' => true,
-            'email_tracking' => true,
-            'whatsapp_tracking' => false,
-        ],
-    ]]];
-
-    $response = ep_api('shipment/submit_orders', $payload, $token['token'], $_SESSION['ep_idempotency_key']);
-    if (!$response['ok']) {
-        json_response(['ok' => false, 'error' => 'EASYPARCEL_ERROR', 'detail' => $response['error']], 502);
-    }
-
-    $order = ep_normalize_order($response['data']);
-    if (!$order['success']) {
-        json_response([
-            'ok' => false,
-            'error' => 'ORDER_FAILED',
-            'detail' => $order['remarks'] !== '' ? $order['remarks'] : 'EASYPARCEL_REJECTED_THE_ORDER',
-        ], 502);
-    }
-
-    $_SESSION['ep_last_order'] = array_merge($order, [
-        'reference' => $reference,
+        'status' => 'AWAITING_PAYMENT_REVIEW',
+        'awb_status' => 'PENDING_REVIEW',
+        'awb_error' => '',
+        'easyparcel_imported' => false,
+        'easyparcel_status' => 'not_imported',
+        'easyparcel_error' => '',
+        'booking_key' => $bookingKey,
+        'order_number' => '',
+        'shipment_number' => '',
+        'parcel_number' => '',
+        'tracking_url' => '',
+        'awb_url' => '',
+        'courier' => (string)$zone['courier'],
+        'shipping_zone' => $zoneId,
+        'shipping_label' => (string)$zone['label'],
+        'shipping_note' => (string)$zone['note'],
+        'price' => $shipping,
         'subtotal' => $subtotal,
+        'total' => round($subtotal + $shipping, 2),
         'items' => array_values($_SESSION['cart']),
         'recipient' => $delivery['name'],
+        'phone' => $delivery['phone'],
+        'email' => $delivery['email'],
+        'country' => $delivery['country'],
+        'country_name' => $delivery['country_name'],
+        'receiver' => $delivery['receiver'],
         'payment_method' => $paymentMethod,
         'proof' => $proofPath,
+        'recaptcha_token' => trim((string)($_POST['recaptcha_token'] ?? '')),
         'created_at' => date('c'),
+    ];
+
+    // Crosscheck flow: save locally first, then push to EasyParcel QUICKSEND
+    // ORDERS for admin review. We deliberately do NOT call submit_orders, so
+    // no AWB is printed and nothing is booked/paid until EasyParcel admin checks.
+    $orderForStorage = $order;
+    unset($orderForStorage['recaptcha_token']); // short-lived verification only; never persist it
+    if (!append_order($orderForStorage)) {
+        json_response(['ok' => false, 'error' => 'ORDER_SAVE_FAILED'], 500);
+    }
+
+    try {
+        $importResult = ep_import_order($order, $settings);
+    } catch (Throwable $e) {
+        $importResult = [
+            'ok' => false,
+            'error' => 'IMPORT_EXCEPTION',
+            'detail' => mb_substr($e->getMessage(), 0, 200),
+        ];
+    }
+    $order = ep_apply_import_result($order, $importResult);
+    unset($order['recaptcha_token']); // never persist or echo short-lived verification
+    update_order_fields($reference, [
+        'awb_status' => $order['awb_status'],
+        'awb_error' => $order['awb_error'],
+        'easyparcel_imported' => $order['easyparcel_imported'],
+        'easyparcel_status' => $order['easyparcel_status'],
+        'easyparcel_error' => $order['easyparcel_error'],
+        'easyparcel_imported_at' => $order['easyparcel_imported_at'] ?? '',
+        'easyparcel_store_url' => $order['easyparcel_store_url'] ?? '',
+        'easyparcel_quickform_url' => $order['easyparcel_quickform_url'] ?? '',
+        'easyparcel_quickform_order_number' => $order['easyparcel_quickform_order_number'] ?? '',
+        'easyparcel_quickform_order_id' => $order['easyparcel_quickform_order_id'] ?? '',
+        'order_number' => $order['order_number'] ?? '',
     ]);
+
+    $_SESSION['ep_last_order'] = $order;
     unset($_SESSION['ep_idempotency_key'], $_SESSION['cart']);
-    json_response(['ok' => true, 'order' => $_SESSION['ep_last_order']]);
+    // Keep ep_checkout_ref until retry/duplicate handling so a lost JSON
+    // response cannot turn a saved order into a retry EMPTY_CART.
+    json_response(['ok' => true, 'order' => $order]);
 }
 
 /* ---------------- Public: dismiss confirmation after a new order ---------------- */
 if ($action === 'ep_clear_confirmation') {
-    unset($_SESSION['ep_last_order']);
+    unset($_SESSION['ep_last_order'], $_SESSION['ep_checkout_ref'], $_SESSION['ep_booking_key'], $_SESSION['ep_checkout_hash'], $_SESSION['ep_idempotency_key']);
     json_response(['ok' => true]);
 }
 
 /* ---------------- Public: download the order receipt as PDF ---------------- */
 if ($action === 'ep_receipt_pdf') {
-    $order = $_SESSION['ep_last_order'] ?? null;
+    $order = null;
+    $ref = trim((string)($_GET['ref'] ?? ''));
+
+    if ($ref !== '') {
+        // Admin order desk can download any stored receipt; customers only
+        // ever get the order currently held in their session.
+        if (!admin_logged_in()) json_response(['ok' => false, 'error' => 'UNAUTHORIZED'], 401);
+        $order = find_order($ref);
+    } else {
+        $order = $_SESSION['ep_last_order'] ?? null;
+    }
+
     if (!is_array($order)) json_response(['ok' => false, 'error' => 'NO_RECEIPT'], 404);
 
     $store = read_store();
     $settings = ep_settings($store);
     $form = ep_quickform_config($settings);
-    $pdf = new NnrPdf();
-    $pdf->addPage();
-
-    $templatePath = ROOT_PATH . DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR
-        . 'images' . DIRECTORY_SEPARATOR . 'receipt-template.jpg';
-    $imageWidth = 1060.0;
-    $imageHeight = 1484.0;
-    $scale = 595.28 / $imageWidth;
-    $pageOffsetY = (841.89 - $imageHeight * $scale) / 2;
-    $pdf->imageJpeg($templatePath, 0, $pageOffsetY, 595.28, $imageHeight * $scale);
-
-    $ink = [0.08, 0.08, 0.08];
-    $white = [1, 1, 1];
-    $sourceX = static fn(float $x): float => $x * $scale;
-    $sourceY = static fn(float $y): float => $pageOffsetY + $y * $scale;
-    $erase = static function (float $x, float $y, float $width, float $height) use ($pdf, $scale, $pageOffsetY, $white): void {
-        $pdf->rect($x * $scale, $pageOffsetY + $y * $scale, $width * $scale, $height * $scale, $white);
-    };
-    $write = static function (float $x, float $y, string $value, float $size = 12.4, bool $bold = false, array $color = [0.08, 0.08, 0.08], bool $italic = false) use ($pdf, $sourceX, $sourceY): void {
-        $pdf->text($sourceX($x), $sourceY($y), $value, $size, $bold, $color, $italic);
-    };
-    $writeRight = static function (float $right, float $y, string $value, float $size = 12.4, bool $bold = false, array $color = [0.08, 0.08, 0.08], bool $italic = false) use ($pdf, $sourceX, $sourceY): void {
-        $estimatedWidth = strlen($value) * $size * ($bold ? 0.56 : 0.52);
-        $pdf->text($sourceX($right) - $estimatedWidth, $sourceY($y), $value, $size, $bold, $color, $italic);
-    };
-
-    $bookingRows = [
-        ['order_number', '-', 298, 280, 24],
-        ['reference', '-', 335, 317, 24],
-        ['shipment_number', '-', 375, 355, 26],
-        ['parcel_number', '-', 410, 392, 24],
-        ['courier', '-', 448, 426, 29],
-        ['created_at', '-', 481, 463, 24],
-    ];
-    foreach ($bookingRows as [$key, $fallback, $baseline, $top, $height]) {
-        $erase(365, $top, 700, $height);
-        $write(375, $baseline, (string)($order[$key] ?? $fallback));
-    }
-
-    $erase(365, 498, 700, 25);
-    $write(375, 517, strtoupper(str_replace('_', ' ', (string)($order['payment_method'] ?? '-'))));
-    $erase(365, 592, 700, 25);
-    $write(377, 613, (string)($order['recipient'] ?? '-'));
-
-    $items = array_values(is_array($order['items'] ?? null) ? $order['items'] : []);
-    $firstItem = $items[0] ?? [];
-    $subtotal = (float)($order['subtotal'] ?? 0);
-    $shipping = (float)($order['price'] ?? 0);
-    $total = $subtotal + $shipping;
-    $erase(54, 751, 400, 55);
-    $erase(665, 751, 65, 36);
-    $erase(838, 751, 145, 36);
-    if ($firstItem !== []) {
-        $qty = 0;
-        $amount = 0.0;
-        foreach ($items as $item) {
-            $itemQty = (int)($item['qty'] ?? 1);
-            $qty += $itemQty;
-            $amount += (float)($item['price'] ?? 0) * $itemQty;
-        }
-        $itemName = (string)($firstItem['name'] ?? 'ITEM');
-        if (count($items) > 1) $itemName .= ' (+' . (count($items) - 1) . ' more items)';
-        $write(58, 778, mb_substr($itemName, 0, 54));
-        $write(58, 800, (string)($firstItem['sku'] ?? '') . ' / SIZE ' . (string)($firstItem['size'] ?? '-'), 10.2, false, [0.35, 0.35, 0.38]);
-        $write(681, 778, (string)$qty);
-        $writeRight(953, 778, 'RM ' . number_format($amount, 2));
-    }
-
-    $erase(870, 890, 140, 34);
-    $erase(885, 929, 125, 34);
-    $writeRight(987, 918, 'RM ' . number_format($subtotal, 2));
-    $writeRight(987, 955, 'RM ' . number_format($shipping, 2));
-
-    $writeRight(985, 1022, 'RM ' . number_format($total, 2), 20.5, true, $white, true);
-
-    $erase(54, 1128, 950, 100);
-    $messageLines = NnrPdf::wrap((string)($form['success_message'] ?? ''), 82);
-    foreach (array_slice($messageLines, 0, 3) as $i => $line) {
-        $write(58, 1157 + $i * 32, $line);
-    }
+    $pdfBytes = nnr_receipt_pdf($order, $form);
 
     $filename = 'NNR-Receipt-' . preg_replace('/[^A-Za-z0-9_-]/', '', (string)($order['reference'] ?? 'order')) . '.pdf';
     header('Content-Type: application/pdf');
     header('Content-Disposition: attachment; filename="' . $filename . '"');
     header('Cache-Control: no-store');
-    echo $pdf->output();
+    echo $pdfBytes;
     exit;
 }
 
@@ -424,7 +450,7 @@ if (in_array($action, ['cart_add', 'cart_update', 'cart_remove', 'checkout'], tr
 
     if ($action === 'cart_add') {
         // A new shopping session starts a fresh checkout, not the old receipt.
-        unset($_SESSION['ep_last_order']);
+        unset($_SESSION['ep_last_order'], $_SESSION['ep_checkout_ref'], $_SESSION['ep_booking_key'], $_SESSION['ep_checkout_hash'], $_SESSION['ep_idempotency_key']);
         $store = read_store();
         $id = (string)($_POST['id'] ?? '');
         $size = (string)($_POST['size'] ?? '');
@@ -594,20 +620,41 @@ if ($action === 'theme_save') {
         'scroll_lerp' => $lerp,
         'announcement' => field('announcement', 300) ?: 'NINETYNINERACING // DROP 01 AVAILABLE NOW',
     ];
-    $store['shipping_threshold'] = max(0, min(10000, (float)($_POST['shipping_threshold'] ?? 150)));
-
     $hero = $store['hero'];
     $hero['headline'] = field('hero_headline', 300);
     $hero['subheadline'] = field('hero_subheadline', 500);
     $hero['cta_text'] = field('hero_cta_text', 100);
     $store['hero'] = $hero;
 
+    // Editable public storefront copy.
+    if (!is_array($store['storefront'] ?? null)) $store['storefront'] = [];
+    foreach (default_storefront() as $sfKey => $sfDefault) {
+        $store['storefront'][$sfKey] = field('storefront_' . $sfKey, 300);
+    }
+
+    // Display-currency switcher; orders are still priced in MYR.
+    $currencies = nnr_currency_definitions();
+    $defaultCurrency = strtoupper(field('currency_default', 8));
+    if (!isset($currencies[$defaultCurrency])) $defaultCurrency = 'MYR';
+    $existingRates = is_array($store['currency']['rates'] ?? null) ? $store['currency']['rates'] : [];
+    $rates = [];
+    foreach ($currencies as $code => $meta) {
+        if ($code === 'MYR') { $rates['MYR'] = 1.0; continue; }
+        $raw = $_POST['currency_rate_' . $code] ?? null;
+        if ($raw === null || $raw === '') {
+            $rate = (float)($existingRates[$code] ?? $meta['rate']);
+        } else {
+            $rate = (float)$raw;
+        }
+        $rates[$code] = max(0.0001, min(1000, $rate));
+    }
+    $store['currency'] = ['default' => $defaultCurrency, 'rates' => $rates];
+
     save_store_or_fail($store, [
         'contrast' => $store['theme']['accent_contrast'],
         'accent_color' => $store['theme']['accent_color'],
         'scroll_intensity' => $store['theme']['scroll_intensity'],
         'scroll_lerp' => $store['theme']['scroll_lerp'],
-        'shipping_threshold' => $store['shipping_threshold'],
     ]);
 }
 
@@ -706,6 +753,16 @@ if ($action === 'easyparcel_save') {
     ];
     $ep['collect_date_offset'] = max(0, min(14, (int)($_POST['collect_date_offset'] ?? 1)));
 
+    // Fixed customer-facing shipping zones (J&T pickup).
+    $shippingRates = [];
+    foreach (ep_shipping_zones($ep) as $zoneId => $zone) {
+        $postKey = 'zone_price_' . $zoneId;
+        $shippingRates[$zoneId] = array_key_exists($postKey, $_POST)
+            ? max(0, min(100000, round((float)$_POST[$postKey], 2)))
+            : (float)$zone['price'];
+    }
+    $ep['shipping_rates'] = $shippingRates;
+
     // Changing credentials invalidates any token issued to the old app.
     if ($ep['client_id'] !== $previous['client_id'] || $ep['client_secret'] !== $previous['client_secret']) {
         $ep['access_token'] = '';
@@ -721,6 +778,108 @@ if ($action === 'easyparcel_save') {
         'client_secret_set' => trim($ep['client_secret']) !== '',
         'connected' => ep_configured($ep),
         'redirect_uri' => (string)($ep['redirect_uri'] !== '' ? $ep['redirect_uri'] : ep_default_redirect_uri()),
+    ]);
+}
+
+/* ---------------- Order review queue (admin) ---------------- */
+if ($action === 'order_status') {
+    $reference = trim((string)($_POST['reference'] ?? ''));
+    $status = trim((string)($_POST['status'] ?? ''));
+    if ($reference === '' || find_order($reference) === null) {
+        json_response(['ok' => false, 'error' => 'ORDER_NOT_FOUND'], 404);
+    }
+    $statuses = ep_order_statuses();
+    if (!isset($statuses[$status])) json_response(['ok' => false, 'error' => 'INVALID_STATUS'], 400);
+    if (!update_order_status($reference, $status)) {
+        json_response(['ok' => false, 'error' => 'STATUS_SAVE_FAILED'], 500);
+    }
+    json_response(['ok' => true, 'status' => $status, 'label' => $statuses[$status]]);
+}
+
+/* ---------------- Archive / restore one local order (admin) ---------------- */
+if ($action === 'order_archive') {
+    $reference = trim((string)($_POST['reference'] ?? ''));
+    if ($reference === '' || find_order($reference) === null) {
+        json_response(['ok' => false, 'error' => 'ORDER_NOT_FOUND'], 404);
+    }
+    $archived = ($_POST['archived'] ?? '1') === '1' || ($_POST['archived'] ?? '1') === 'true';
+    if (!archive_order($reference, $archived)) {
+        json_response(['ok' => false, 'error' => 'ORDER_SAVE_FAILED'], 500);
+    }
+    json_response(['ok' => true, 'archived' => $archived]);
+}
+
+/** Whether any remaining order references this uploaded proof. */
+function order_proof_in_use(string $path): bool
+{
+    foreach (read_orders() as $order) {
+        if ((string)($order['proof'] ?? '') === $path) return true;
+    }
+    return false;
+}
+
+/* ---------------- Permanently delete one local order (admin) ---------------- */
+if ($action === 'order_delete') {
+    $reference = trim((string)($_POST['reference'] ?? ''));
+    $order = $reference !== '' ? find_order($reference) : null;
+    if (!is_array($order)) {
+        json_response(['ok' => false, 'error' => 'ORDER_NOT_FOUND'], 404);
+    }
+    $proofPath = (string)($order['proof'] ?? '');
+    if (!delete_order($reference)) {
+        json_response(['ok' => false, 'error' => 'ORDER_DELETE_FAILED'], 500);
+    }
+    // Only remove proof files under uploads/; never shared/store assets.
+    if ($proofPath !== '' && !order_proof_in_use($proofPath)) {
+        delete_upload($proofPath);
+    }
+    json_response(['ok' => true, 'proof_deleted' => $proofPath !== '']);
+}
+
+/* ---------------- Retry an EasyParcel booking (admin) ---------------- */
+if ($action === 'order_book_awb') {
+    $reference = trim((string)($_POST['reference'] ?? ''));
+    $order = $reference !== '' ? find_order($reference) : null;
+    if (!is_array($order)) json_response(['ok' => false, 'error' => 'ORDER_NOT_FOUND'], 404);
+
+    if (($order['awb_status'] ?? '') === 'BOOKED') {
+        json_response(['ok' => true, 'already_booked' => true, 'awb_status' => 'BOOKED']);
+    }
+
+    $settings = ep_settings();
+    if (empty($order['booking_key'])) {
+        $order['booking_key'] = ep_booking_key();
+        update_order_fields($reference, ['booking_key' => $order['booking_key']]);
+    }
+
+    try {
+        $result = ep_book_order($order, $settings);
+    } catch (Throwable $e) {
+        $result = [
+            'ok' => false,
+            'error' => 'BOOKING_EXCEPTION',
+            'detail' => mb_substr($e->getMessage(), 0, 200),
+            'booking_key' => $order['booking_key'],
+        ];
+    }
+
+    $order = ep_apply_booking_result($order, $result);
+    $patch = [];
+    foreach (['awb_status', 'awb_error', 'booking_key', 'booking_attempted_at', 'booked_at',
+              'order_number', 'shipment_number', 'parcel_number', 'tracking_url',
+              'awb_url', 'courier', 'easyparcel_price', 'service_id', 'service_name'] as $key) {
+        if (array_key_exists($key, $order)) $patch[$key] = $order[$key];
+    }
+    if (!update_order_fields($reference, $patch)) {
+        json_response(['ok' => false, 'error' => 'ORDER_SAVE_FAILED'], 500);
+    }
+
+    json_response([
+        'ok' => true,
+        'awb_status' => (string)($order['awb_status'] ?? ''),
+        'awb_error' => (string)($order['awb_error'] ?? ''),
+        'parcel_number' => (string)($order['parcel_number'] ?? ''),
+        'tracking_url' => (string)($order['tracking_url'] ?? ''),
     ]);
 }
 

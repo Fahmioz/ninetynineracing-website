@@ -12,6 +12,7 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
 define('ROOT_PATH', realpath(dirname(__DIR__)) ?: dirname(__DIR__));
 define('DATA_PATH', ROOT_PATH . DIRECTORY_SEPARATOR . 'data');
 define('STORE_FILE', DATA_PATH . DIRECTORY_SEPARATOR . 'store.json');
+define('ORDERS_FILE', DATA_PATH . DIRECTORY_SEPARATOR . 'orders.json');
 define('UPLOAD_PATH', ROOT_PATH . DIRECTORY_SEPARATOR . 'uploads');
 define('UPLOAD_PRODUCTS', UPLOAD_PATH . DIRECTORY_SEPARATOR . 'products');
 define('UPLOAD_MEDIA', UPLOAD_PATH . DIRECTORY_SEPARATOR . 'media');
@@ -87,7 +88,15 @@ function json_response(array $payload, int $status = 200): void
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
-    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+    if (defined('JSON_INVALID_UTF8_SUBSTITUTE')) $flags |= JSON_INVALID_UTF8_SUBSTITUTE;
+    $json = json_encode($payload, $flags);
+    if ($json === false) {
+        // Never emit a PHP warning + invalid body that would surface as NETWORK ERROR.
+        $json = json_encode(['ok' => false, 'error' => 'JSON_ENCODE_FAILED'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        http_response_code(500);
+    }
+    echo $json;
     exit;
 }
 

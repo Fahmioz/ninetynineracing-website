@@ -6,6 +6,7 @@ require_once __DIR__ . '/includes/storage.php';
 require_once __DIR__ . '/includes/art.php';
 
 $store = read_store();
+nnr_currency_boot($store);
 
 /** Render uploaded media or a fallback. */
 function media_html(string $path, string $type, string $fallback, string $class = ''): string
@@ -85,7 +86,7 @@ include __DIR__ . '/includes/header.php';
     <div class="hero-scrim" aria-hidden="true"></div>
 
     <div class="hero-copy" data-hero-copy>
-      <div class="eyebrow"><span class="dot"></span> LIMITED DROP / NUMBERED PIECES / NEVER RESTOCKED</div>
+      <div class="eyebrow"><span class="dot"></span> <?= e(storefront_text('hero_eyebrow')) ?></div>
       <h1 class="hero-title"><?= $headline ?></h1>
       <p class="hero-sub"><?= e($hero['subheadline'] ?? '') ?></p>
       <div class="hero-actions">
@@ -106,12 +107,12 @@ include __DIR__ . '/includes/header.php';
     <div class="lookbook-stage">
       <div class="lookbook-head">
         <div>
-          <div class="section-kicker">[ 02 ] THE LOOKBOOK</div>
-          <h2 class="section-title">THE RUNWAY</h2>
+          <div class="section-kicker"><?= e(storefront_text('lookbook_kicker')) ?></div>
+          <h2 class="section-title"><?= e(storefront_text('lookbook_title')) ?></h2>
         </div>
         <div class="frame-readout">
           <span><span id="frame-current">01</span> <i>/</i> <span id="frame-total"><?= str_pad((string)$slideCount, 2, '0', STR_PAD_LEFT) ?></span></span>
-          <span class="lookbook-swipe-hint">SWIPE / DRAG TO EXPLORE</span>
+          <span class="lookbook-swipe-hint"><?= e(storefront_text('lookbook_swipe_hint')) ?></span>
         </div>
       </div>
 
@@ -152,8 +153,8 @@ include __DIR__ . '/includes/header.php';
   <!-- ============ TECH SPEC ============ -->
   <section class="tech-spec" id="tech-spec">
     <div class="tech-sticky">
-      <div class="section-kicker">[ 03 ] GARMENT ANATOMY</div>
-      <h2 class="section-title">TECH BREAKDOWN</h2>
+      <div class="section-kicker"><?= e(storefront_text('tech_kicker')) ?></div>
+      <h2 class="section-title"><?= e(storefront_text('tech_title')) ?></h2>
       <div class="tech-readout" aria-hidden="true">
         <span>COMPONENT <b id="tech-current">01</b> / 04</span>
         <span class="tech-readout-track"><i id="tech-progress"></i></span>
@@ -221,8 +222,8 @@ include __DIR__ . '/includes/header.php';
   <section class="catalog" id="catalog">
     <div class="catalog-head">
       <div>
-        <div class="section-kicker">[ 04 ] THE DROP</div>
-        <h2 class="section-title">DROP 01 / CATALOG</h2>
+        <div class="section-kicker"><?= e(storefront_text('catalog_kicker')) ?></div>
+        <h2 class="section-title"><?= e(storefront_text('catalog_title')) ?></h2>
       </div>
       <div class="catalog-tools">
         <div class="filter-tabs" id="filter-tabs" role="tablist">
@@ -247,7 +248,7 @@ include __DIR__ . '/includes/header.php';
       <?php foreach ($products as $i => $p): ?>
         <?php
           $stagger = ($i % 4) * 0.08;
-          $price = 'RM ' . number_format((float)$p['price'], 2);
+          $price = nnr_money((float)$p['price'], null, $store);
           $sizes = $p['sizes'] ?? [];
           $firstSize = '';
           foreach ($sizes as $s) {
@@ -297,7 +298,7 @@ include __DIR__ . '/includes/header.php';
     </div>
     <div class="policy-col">
       <span class="policy-num">03</span>
-      <h3>LIMITED DROP</h3>
+      <h3><?= e(storefront_text('drop_alert_title')) ?></h3>
       <p>MADE IN LIMITED PIECES</p>
     </div>
   </section>
@@ -353,14 +354,14 @@ include __DIR__ . '/includes/header.php';
     <button class="drawer-close" id="drawer-close" type="button" aria-label="Close bag">&times;</button>
   </div>
   <div class="shipping-progress">
-    <div class="shipping-copy"><span id="shipping-message">SPEND $150 FOR FREE SHIPPING</span><span id="shipping-remaining"></span></div>
+    <div class="shipping-copy"><span id="shipping-message">FIXED J&amp;T PICKUP SHIPPING</span><span id="shipping-remaining"><?= e(nnr_money(10, null, $store)) ?>+</span></div>
     <div class="shipping-bar"><span id="shipping-fill"></span></div>
   </div>
   <div class="cart-items" id="cart-items"></div>
   <div class="cart-empty" id="cart-empty">YOUR BAG IS EMPTY. <a href="#catalog" id="empty-shop-link">SHOP THE DROP &#8599;</a></div>
   <div class="cart-foot">
-    <div class="cart-subtotal"><span>SUBTOTAL</span><strong id="cart-subtotal">$0</strong></div>
-    <p class="cart-note">Live courier rates &amp; shipping calculated at checkout via EasyParcel.</p>
+    <div class="cart-subtotal"><span>SUBTOTAL</span><strong id="cart-subtotal"><?= e(nnr_money(0, null, $store)) ?></strong></div>
+    <p class="cart-note">Fixed J&amp;T pickup shipping from <?= e(nnr_money(10, null, $store)) ?>. Payment is settled in MYR (RM).</p>
     <button class="btn btn-accent checkout-btn" id="checkout-btn" type="button">CHECKOUT <span>&#8599;</span></button>
   </div>
 </aside>
@@ -386,7 +387,7 @@ include __DIR__ . '/includes/header.php';
         </div>
         <button class="btn btn-accent modal-add" id="modal-add" type="button">ADD TO BAG <span>&#8599;</span></button>
       </div>
-      <div class="modal-price" id="modal-price">$0</div>
+      <div class="modal-price" id="modal-price"><?= e(nnr_money(0, null, $store)) ?></div>
     </div>
   </div>
 </div>
@@ -394,9 +395,9 @@ include __DIR__ . '/includes/header.php';
 <script>
   window.NINE9R = {
     csrf: <?= json_encode($csrf) ?>,
-    shippingThreshold: <?= json_encode((float)($store['shipping_threshold'] ?? 150)) ?>,
     accent: <?= json_encode($store['theme']['accent_color'] ?? '#E10600') ?>,
     announcement: <?= json_encode($store['theme']['announcement'] ?? '') ?>,
+    currency: <?= json_encode(nnr_currency_client_config($store), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>,
     storeVersion: <?= json_encode(filemtime(STORE_FILE) ?: 0) ?>
   };
 </script>

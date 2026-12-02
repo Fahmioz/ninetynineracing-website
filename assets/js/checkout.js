@@ -1,14 +1,23 @@
 /* ============================================================
-   NINETYNINERACING — On-site EasyParcel checkout (hosted-form flow)
+   NINETYNINERACING — fixed-rate J&T pickup checkout
    ============================================================ */
 (function () {
   'use strict';
 
-  var CFG = window.CHECKOUT || { csrf: '', configured: false, subtotal: 0 };
+  var CFG = window.CHECKOUT || { csrf: '', configured: false, subtotal: 0, zones: {}, defaultZone: 'peninsular' };
   var SUBTOTAL = Number(CFG.subtotal) || 0;
+  var ZONES = CFG.zones || {};
+  var CUR = CFG.currency || { code: 'MYR', prefix: 'RM ', rate: 1, decimals: 2 };
+  var FOREIGN = CUR.code && CUR.code !== 'MYR';
 
   function money(amount) {
-    return 'RM ' + Number(amount || 0).toFixed(2);
+    var decimals = Number(CUR.decimals);
+    if (isNaN(decimals)) decimals = 2;
+    var value = Number(amount || 0) * (Number(CUR.rate) || 1);
+    return String(CUR.prefix || 'RM ') + value.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  }
+  function baseMoney(amount) {
+    return 'RM ' + Number(amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   function api(action, fields) {
     var fd = new FormData();
@@ -18,7 +27,10 @@
       fd.append(key, fields[key]);
     });
     return fetch('api.php', { method: 'POST', body: fd, credentials: 'same-origin' })
-      .then(function (r) { return r.json(); });
+      .then(function (r) {
+        return r.json().catch(function () { return { ok: false, error: 'INVALID_RESPONSE', status: r.status }; });
+      })
+      .catch(function () { return { ok: false, error: 'NETWORK_ERROR' }; });
   }
   function showError(el, text) {
     if (!el) return;
@@ -31,10 +43,30 @@
     btn.classList.toggle('is-loading', !!state);
     btn.disabled = !!state;
   }
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
+  function errorText(code) {
+    var map = {
+      INVALID_NAME: 'ENTER THE RECIPIENT NAME.',
+      INVALID_PHONE: 'ENTER A VALID PHONE NUMBER.',
+      INVALID_EMAIL: 'ENTER A VALID EMAIL ADDRESS.',
+      INVALID_ADDRESS: 'ENTER THE STREET ADDRESS.',
+      INVALID_CITY: 'ENTER THE CITY / TOWN.',
+      INVALID_STATE: 'ENTER THE STATE / REGION.',
+      INVALID_COUNTRY: 'SELECT A COUNTRY.',
+      INVALID_COUNTRY_NAME: 'TYPE THE COUNTRY NAME.',
+      INVALID_POSTCODE: 'ENTER A VALID POSTCODE.',
+      INVALID_SHIPPING_ZONE: 'SELECT A SHIPPING ZONE.',
+      INVALID_PAYMENT_METHOD: 'SELECT TNG QR OR DUITNOW QR.',
+      NO_PROOF: 'UPLOAD YOUR PAYMENT RECEIPT.',
+      INVALID_PROOF: 'UPLOAD A JPG, PNG OR WEBP RECEIPT.',
+      PROOF_TOO_LARGE: 'RECEIPT MUST BE UNDER 4MB.',
+      ORDER_SAVE_FAILED: 'COULD NOT SAVE THE ORDER. TRY AGAIN.',
+      CHECKOUT_DISABLED: 'CHECKOUT IS TEMPORARILY DISABLED.',
+      NETWORK_ERROR: 'NETWORK ERROR. YOUR BAG IS STILL INTACT. TRY AGAIN.',
+      INVALID_RESPONSE: 'UNEXPECTED RESPONSE FROM THE SERVER. YOUR BAG IS STILL INTACT.',
+      EMPTY_CART: 'YOUR BAG IS EMPTY. ADD AN ITEM AND TRY AGAIN.',
+      EMPTY_CART_AFTER_SAVE: 'ORDER MAY BE SAVED. RELOAD BEFORE TRYING AGAIN.'
+    };
+    return map[code] || code || 'SOMETHING WENT WRONG. TRY AGAIN.';
   }
 
   /* ---------- Dismiss the confirmation when leaving the page ---------- */
@@ -54,10 +86,7 @@
   var form = document.getElementById('co-delivery-form');
   if (!form || !CFG.configured) return;
 
-  var rateBtn = document.getElementById('co-rate-btn');
-  var rateList = document.getElementById('co-rate-list');
-  var placeholder = document.getElementById('co-rate-placeholder');
-  var rateCount = document.getElementById('co-rate-count');
+  var zoneList = document.getElementById('co-rate-list');
   var rateError = document.getElementById('co-rate-error');
   var formError = document.getElementById('co-form-error');
   var paymentError = document.getElementById('co-payment-error');
@@ -69,10 +98,18 @@
   var step3 = document.getElementById('co-step-3');
   var proofInput = document.getElementById('co-proof');
   var proofName = document.getElementById('co-proof-name');
+  var countryInput = document.getElementById('co-country');
+  var stateInput = document.getElementById('co-state');
+  var phoneCountryInput = document.getElementById('co-phone-country');
+  var COUNTRY_STATES = CFG.countryStates || {};
 
-  var selectedRate = null;
+  var selectedZone = null;
   var selectedPayment = '';
   var proofBase64 = '';
+
+  function zoneById(id) {
+    return ZONES[id] || null;
+  }
 
   function deliveryFields() {
     var fd = new FormData(form);
@@ -87,94 +124,164 @@
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.receiver_email)) return 'ENTER A VALID EMAIL ADDRESS.';
     if (fields.receiver_addr1.length < 3) return 'ENTER THE STREET ADDRESS.';
     if (fields.receiver_city.length < 2) return 'ENTER THE CITY / TOWN.';
-    if (!fields.receiver_state) return 'SELECT THE STATE.';
-    if (!/^[0-9]{4,5}$/.test(fields.receiver_postcode)) return 'ENTER A VALID MALAYSIAN POSTCODE.';
+    var stateValue = fields.receiver_state === 'OTHER' ? (fields.receiver_state_other || '') : fields.receiver_state;
+    if (stateValue.length < 2) return 'ENTER THE STATE / REGION.';
+    if (fields.receiver_country === 'OTHER' && (fields.receiver_country_other || '').length < 2) {
+      return 'TYPE THE COUNTRY NAME.';
+    }
+    if (fields.receiver_country === 'MY') {
+      if (!/^[0-9]{4,5}$/.test(fields.receiver_postcode)) return 'ENTER A VALID MALAYSIAN POSTCODE.';
+    } else if (!/^[A-Za-z0-9][A-Za-z0-9 -]{2,15}$/.test(fields.receiver_postcode)) {
+      return 'ENTER A VALID POSTCODE.';
+    }
     return '';
   }
 
+  var subtotalEl = document.getElementById('co-subtotal');
+  var totalBaseEl = document.getElementById('co-total-base');
+  var payTotalAltEl = document.getElementById('co-pay-total-alt');
   function updateSummary(price) {
-    var shipping = price === null ? null : price;
-    if (shippingEl) shippingEl.textContent = shipping === null ? '—' : money(shipping);
-    if (totalEl) totalEl.textContent = money(SUBTOTAL + (shipping || 0));
-    if (payTotalEl) payTotalEl.textContent = money(SUBTOTAL + (shipping || 0));
+    var shipping = Number(price) || 0;
+    var total = SUBTOTAL + shipping;
+    if (subtotalEl) subtotalEl.textContent = money(SUBTOTAL);
+    if (shippingEl) shippingEl.textContent = money(shipping);
+    if (totalEl) totalEl.textContent = money(total);
+    if (payTotalEl) payTotalEl.textContent = baseMoney(total); // real payable MYR amount
+    if (totalBaseEl) { totalBaseEl.textContent = 'SETTLED IN MYR · ' + baseMoney(total); totalBaseEl.hidden = !FOREIGN; }
+    if (payTotalAltEl) { payTotalAltEl.textContent = '≈ ' + money(total); payTotalAltEl.hidden = !FOREIGN; }
   }
 
   function refreshPlaceButton() {
     if (!placeBtn) return;
     var hasProof = !!proofBase64;
-    placeBtn.disabled = !(selectedRate && selectedPayment && hasProof);
-    if (hasProof && selectedPayment && selectedRate) {
-      if (step3) step3.classList.add('is-active');
+    placeBtn.disabled = !(selectedZone && selectedPayment && hasProof);
+    if (hasProof && selectedPayment && selectedZone && step3) {
+      step3.classList.add('is-active');
     }
   }
 
-  /* ---------- Step 1: fetch live rates ---------- */
+  /* ---------- Shipping zone selection ---------- */
+  function selectZone(id, scroll) {
+    var zone = zoneById(id);
+    if (!zone || !zoneList) return;
+    var input = zoneList.querySelector('input[name="shipping_zone"][value="' + id + '"]');
+    if (!input) return;
+    zoneList.querySelectorAll('.co-zone').forEach(function (row) {
+      row.classList.toggle('is-selected', row.dataset.zone === id);
+    });
+    input.checked = true;
+    selectedZone = zone;
+    updateSummary(zone.price);
+    refreshPlaceButton();
+    if (step2) step2.classList.add('is-active');
+    if (scroll) {
+      var card = document.getElementById('co-shipping-card');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
+  if (zoneList) {
+    zoneList.querySelectorAll('.co-zone').forEach(function (row) {
+      row.addEventListener('click', function () {
+        selectZone(row.dataset.zone);
+      });
+    });
+  }
+
+  /* Populate states/provinces for the selected country. */
+  function updateStateOptions() {
+    if (!stateInput) return;
+    var country = countryInput ? countryInput.value : 'MY';
+    var states = COUNTRY_STATES[country] || [];
+    var previous = stateInput.value;
+    stateInput.innerHTML = '<option value="">SELECT STATE / REGION</option>';
+    states.forEach(function (st) {
+      var opt = document.createElement('option');
+      opt.value = st.name || '';
+      opt.textContent = st.name + (st.code ? ' (' + st.code + ')' : '');
+      stateInput.appendChild(opt);
+    });
+    if (country === 'SG') {
+      var sg = document.createElement('option'); sg.value = 'Singapore'; sg.textContent = 'Singapore'; stateInput.appendChild(sg);
+    }
+    if (states.length === 0 && country !== 'SG') {
+      // No subdivisions known; allow OTHER / NOT LISTED manual.
+    }
+    var other = document.createElement('option'); other.value = 'OTHER'; other.textContent = 'OTHER / NOT LISTED'; stateInput.appendChild(other);
+    if (previous) stateInput.value = previous;
+    toggleStateOther();
+  }
+  function toggleStateOther() {
+    var field = document.getElementById('co-state-other-field');
+    var input = document.getElementById('co-state-other');
+    var show = stateInput && stateInput.value === 'OTHER';
+    if (field) field.hidden = !show;
+    if (input) { input.required = show; if (show) input.focus(); }
+  }
+  /* Auto-match the zone when the address clearly points to another region. */
+  function syncZoneFromAddress() {
+    var country = countryInput ? countryInput.value : 'MY';
+    if (country === 'SG' || country === 'BN') {
+      selectZone('singapore_brunei');
+      return;
+    }
+    if (country !== 'MY') { // any other country -> overseas zone
+      selectZone('overseas');
+      return;
+    }
+    var state = stateInput ? String(stateInput.value || '').trim().toLowerCase() : '';
+    if (state === 'sabah' || state === 'sarawak' || state === 'labuan') {
+      selectZone('east_malaysia');
+      return;
+    }
+    if (selectedZone && selectedZone.id !== 'peninsular') {
+      selectZone('peninsular');
+    }
+  }
+  function toggleCountryOther() {
+    var field = document.getElementById('co-country-other-field');
+    var input = document.getElementById('co-country-other');
+    var show = countryInput && countryInput.value === 'OTHER';
+    if (field) field.hidden = !show;
+    if (input) { input.required = show; if (show) input.focus(); }
+  }
+  function togglePhoneCountry() {
+    // Default phone dial country to delivery country; customer can still override.
+    if (!phoneCountryInput || !countryInput) return;
+    var country = countryInput.value;
+    if (country && country !== 'OTHER') {
+      for (var i = 0; i < phoneCountryInput.options.length; i++) {
+        if (phoneCountryInput.options[i].value === country) { phoneCountryInput.value = country; break; }
+      }
+    }
+  }
+  if (countryInput) {
+    countryInput.addEventListener('change', updateStateOptions);
+    countryInput.addEventListener('change', syncZoneFromAddress);
+    countryInput.addEventListener('change', toggleCountryOther);
+    countryInput.addEventListener('change', togglePhoneCountry);
+  }
+  if (stateInput) {
+    stateInput.addEventListener('change', syncZoneFromAddress);
+    stateInput.addEventListener('change', toggleStateOther);
+    stateInput.addEventListener('blur', syncZoneFromAddress);
+  }
+
+  /* Enter inside a field should not reload the page. */
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     var fields = deliveryFields();
     var problem = validateDelivery(fields);
-    if (problem) { showError(formError, problem); return; }
-
+    if (problem) {
+      showError(formError, problem);
+      return;
+    }
     showError(formError, '');
-    showError(rateError, '');
-    if (placeholder) placeholder.textContent = 'CONTACTING EASYPARCEL FOR LIVE RATES…';
-    busy(rateBtn, true);
-
-    api('ep_rates', fields).then(function (res) {
-      busy(rateBtn, false);
-      if (!res.ok) {
-        showError(rateError, (res.detail ? res.detail + ' — ' : '') + (res.error || 'COULD NOT LOAD RATES.'));
-        if (placeholder) placeholder.textContent = 'NO RATES LOADED. CHECK THE DELIVERY DETAILS AND TRY AGAIN.';
-        return;
-      }
-
-      var rates = res.rates || [];
-      selectedRate = null;
-      refreshPlaceButton();
-      updateSummary(null);
-      if (rateCount) rateCount.textContent = rates.length + ' SERVICE' + (rates.length === 1 ? '' : 'S') + ' AVAILABLE';
-      if (!rates.length) {
-        if (placeholder) placeholder.textContent = 'NO COURIER SERVICE COVERS THIS ROUTE. TRY A DIFFERENT POSTCODE.';
-        if (rateList) { rateList.hidden = true; rateList.innerHTML = ''; }
-        return;
-      }
-
-      if (placeholder) placeholder.hidden = true;
-      rateList.innerHTML = rates.map(function (rate, i) {
-        var label = [rate.courier, rate.service].filter(Boolean).join(' — ') || 'EASYPARCEL SERVICE';
-        var meta = (rate.detail || 'STANDARD PARCEL').toUpperCase();
-        return '' +
-          '<label class="co-rate" data-index="' + i + '">' +
-            '<input type="radio" name="service_id" value="' + esc(rate.service_id) + '">' +
-            '<span class="co-rate-mark" aria-hidden="true">&#10003;</span>' +
-            (rate.logo ? '<img class="co-rate-logo" src="' + esc(rate.logo) + '" alt="">' : '') +
-            '<span class="co-rate-body">' +
-              '<strong>' + esc(label) + '</strong>' +
-              '<span>' + esc(meta) + '</span>' +
-            '</span>' +
-            '<span class="co-rate-price">' + esc(money(rate.price)) + '<small>PER PARCEL</small></span>' +
-          '</label>';
-      }).join('');
-      rateList.hidden = false;
-      if (step2) step2.classList.add('is-active');
-
-      rateList.querySelectorAll('.co-rate').forEach(function (row) {
-        row.addEventListener('click', function () {
-          rateList.querySelectorAll('.co-rate').forEach(function (r) { r.classList.remove('is-selected'); });
-          row.classList.add('is-selected');
-          row.querySelector('input').checked = true;
-          selectedRate = rates[Number(row.dataset.index)];
-          updateSummary(selectedRate.price);
-          refreshPlaceButton();
-        });
-      });
-    }).catch(function () {
-      busy(rateBtn, false);
-      showError(rateError, 'NETWORK ERROR — CHECK YOUR CONNECTION AND TRY AGAIN.');
-    });
+    var card = document.getElementById('co-shipping-card');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
-  /* ---------- Step 3: QR method + receipt ---------- */
+  /* ---------- QR method + receipt ---------- */
   document.querySelectorAll('input[name="payment_method"]').forEach(function (input) {
     input.addEventListener('change', function () {
       document.querySelectorAll('.co-qr-card').forEach(function (card) { card.classList.remove('is-selected'); });
@@ -253,31 +360,61 @@
     });
   }
 
-  /* ---------- Step 4: place order ---------- */
+  /* ---------- Save order for payment review (no AWB) ---------- */
+  function recaptchaToken() {
+    var key = CFG.recaptchaSiteKey || '';
+    return new Promise(function (resolve) {
+      if (!key || typeof grecaptcha === 'undefined' || !grecaptcha.execute) { resolve(''); return; }
+      try {
+        grecaptcha.ready(function () {
+          grecaptcha.execute(key, { action: 'submit_quickform_order' })
+            .then(function (token) { resolve(token || ''); })
+            .catch(function () { resolve(''); });
+        });
+      } catch (e) { resolve(''); }
+    });
+  }
   if (placeBtn) {
     placeBtn.addEventListener('click', function () {
-      if (!selectedRate) { showError(rateError, 'SELECT A COURIER SERVICE FIRST.'); return; }
+      if (!selectedZone) { showError(rateError, 'SELECT A SHIPPING ZONE FIRST.'); return; }
       if (!selectedPayment) { showError(paymentError, 'SELECT TNG QR OR DUITNOW QR.'); return; }
       if (!proofBase64) { showError(paymentError, 'UPLOAD YOUR PAYMENT RECEIPT.'); return; }
 
       var fields = deliveryFields();
       var problem = validateDelivery(fields);
-      if (problem) { showError(formError, problem); return; }
+      if (problem) {
+        showError(formError, problem);
+        var formCard = document.getElementById('co-delivery-form');
+        if (formCard) formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
 
-      fields.service_id = selectedRate.service_id;
+      fields.shipping_zone = selectedZone.id;
       fields.payment_method = selectedPayment;
       fields.payment_proof_base64 = proofBase64;
 
       showError(rateError, '');
       showError(paymentError, '');
       busy(placeBtn, true);
-      placeBtn.firstChild.textContent = 'BOOKING YOUR PARCEL… ';
+      placeBtn.firstChild.textContent = 'VERIFYING… ';
 
-      api('ep_place_order', fields).then(function (res) {
+      recaptchaToken().then(function (token) {
+        if (!token) {
+          busy(placeBtn, false);
+          placeBtn.firstChild.textContent = 'PLACE ORDER ';
+          showError(paymentError, 'RECAPTCHA VERIFICATION FAILED. CHECK CONNECTION AND TRY AGAIN.');
+          return null;
+        }
+        fields.recaptcha_token = token;
+        placeBtn.firstChild.textContent = 'BOOKING WITH EASYPARCEL… ';
+        return api('ep_place_order', fields);
+      }).then(function (res) {
+        if (res === null) return;
         if (res.ok) { window.location.reload(); return; }
         busy(placeBtn, false);
         placeBtn.firstChild.textContent = 'PLACE ORDER ';
-        var message = (res.detail ? res.detail + ' — ' : '') + (res.error || 'ORDER FAILED.');
+        var message = errorText(res.error);
+        if (res.detail) message += ' — ' + res.detail;
         showError(paymentError, message + ' YOUR BAG IS INTACT.');
         showError(rateError, '');
       }).catch(function () {
@@ -287,4 +424,11 @@
       });
     });
   }
+
+  /* Initial state: Peninsular Malaysia, RM10. */
+  selectZone(CFG.defaultZone || 'peninsular');
+  updateStateOptions();
+  toggleCountryOther();
+  toggleStateOther();
+  togglePhoneCountry();
 })();
