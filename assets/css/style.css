@@ -535,7 +535,21 @@ body.flash-mode .garment-hotspots { filter: drop-shadow(0 0 10px var(--accent-co
 .product-card.is-flash .media-normal { opacity: 0; }
 .product-card.is-flash .media-flash { opacity: 1; }
 .media-el { width: 100%; height: 100%; object-fit: cover; display: block; }
-.product-card.is-flash .media-flash .media-el { filter: brightness(1.25) contrast(1.1) drop-shadow(0 0 18px var(--accent-color)); }
+/* Original color always; horizontal swipe shows every uploaded product image. */
+.product-media-track {
+  position: absolute; inset: 0; display: flex; overflow-x: auto; overflow-y: hidden;
+  scroll-snap-type: x mandatory; scrollbar-width: none; background: transparent;
+  -webkit-overflow-scrolling: touch; cursor: grab;
+}
+.product-media-track.is-dragging { cursor: grabbing; scroll-snap-type: none; user-select: none; }
+.product-media-track::-webkit-scrollbar { display: none; }
+.product-media-track > .product-media-slide {
+  flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: start; scroll-snap-stop: always;
+}
+.product-media-track .media-el { min-width: 100%; filter: none; }
+.modal-media .product-media-track { inset: 0; height: 100%; }
+.modal-media .product-media-slide { min-height: 100%; }
+.product-card.is-flash .media-flash .media-el { filter: none; }
 .product-art { width: 100%; height: 100%; display: block; }
 .reflect-lines { opacity: .55; transition: opacity .3s; }
 .product-art.is-flash .reflect-lines { opacity: 1; filter: drop-shadow(0 0 8px var(--accent-color)); }
@@ -551,13 +565,6 @@ body.flash-mode .garment-hotspots { filter: drop-shadow(0 0 10px var(--accent-co
   background: rgba(8,8,8,.7); transition: all .2s;
 }
 .flash-toggle:hover, .product-card.is-flash .flash-toggle { border-color: var(--accent-color); color: var(--accent-color); }
-.quick-inspect {
-  position: absolute; bottom: 12px; right: 12px; z-index: 3;
-  font-family: var(--font-mono); font-size: 9px; letter-spacing: .1em;
-  background: var(--text-primary); color: #080808; padding: 8px 11px;
-  opacity: 0; transform: translateY(6px); transition: all .25s;
-}
-.product-card:hover .quick-inspect { opacity: 1; transform: translateY(0); }
 .card-info { padding: 18px 16px 16px; display: flex; flex-direction: column; flex: 1; }
 .card-sku-row { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; letter-spacing: .1em; margin-bottom: 10px; }
 .card-sku { color: var(--text-muted); }
@@ -565,12 +572,12 @@ body.flash-mode .garment-hotspots { filter: drop-shadow(0 0 10px var(--accent-co
 .card-name { font-family: var(--font-display); font-weight: 700; font-size: 17px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 10px; text-transform: uppercase; }
 .card-material { font-family: var(--font-mono); font-size: 9px; letter-spacing: .06em; color: var(--text-muted); margin-bottom: 18px; }
 .card-material i { color: var(--accent-color); font-style: normal; }
-.quick-add {
+.add-product {
   margin-top: auto; border: 1px solid var(--border-strong); padding: 11px;
   font-family: var(--font-mono); font-size: 10px; letter-spacing: .14em;
   transition: all .2s;
 }
-.quick-add:hover { background: var(--accent-color); border-color: var(--accent-color); color: var(--accent-contrast); }
+.add-product:hover { background: var(--accent-color); border-color: var(--accent-color); color: var(--accent-contrast); }
 .empty-state { padding: 60px; text-align: center; font-family: var(--font-mono); color: var(--text-muted); letter-spacing: .16em; }
 
 /* ---------- Staggered reveal ---------- */
@@ -692,8 +699,32 @@ body.flash-mode .garment-hotspots { filter: drop-shadow(0 0 10px var(--accent-co
   display: grid; grid-template-columns: 1fr 1fr;
 }
 .modal-close { position: absolute; top: 12px; right: 16px; z-index: 5; font-size: 28px; color: var(--text-secondary); line-height: 1; }
-.modal-media { background: #0d0d0d; min-height: 480px; }
+/* Keep the swipe track anchored INSIDE this column so it cannot cover the info. */
+.modal-media { background: #0d0d0d; min-height: 480px; position: relative; overflow: hidden; }
+.modal-media-stage { position: absolute; inset: 0; }
 .modal-media svg, .modal-media img, .modal-media video { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Swipe affordances: arrows + dots + counter (shown only for multiple images). */
+.media-nav {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 4;
+  width: 38px; height: 38px; display: grid; place-items: center;
+  background: rgba(8,8,8,.62); border: 1px solid rgba(255,255,255,.28);
+  color: #fff; font-size: 18px; line-height: 1; padding: 0; transition: background .2s;
+}
+.media-nav:hover { background: var(--accent-color); border-color: var(--accent-color); }
+.media-prev { left: 12px; }
+.media-next { right: 12px; }
+.media-dots { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; gap: 8px; }
+.media-dot { width: 8px; height: 8px; padding: 0; border-radius: 50%; background: rgba(255,255,255,.45); transition: all .2s; }
+.media-dot:hover { background: #fff; }
+.media-dot.active { background: var(--accent-color); transform: scale(1.3); }
+.media-count {
+  position: absolute; top: 14px; left: 14px; z-index: 4;
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: .14em;
+  background: rgba(8,8,8,.62); padding: 6px 9px; color: #fff;
+}
+.modal-media:not(.has-multiple) .media-nav,
+.modal-media:not(.has-multiple) .media-dots,
+.modal-media:not(.has-multiple) .media-count { display: none; }
 .modal-info { padding: 40px 34px; }
 .modal-info h2 { font-family: var(--font-display); font-weight: 800; font-size: clamp(28px, 3vw, 42px); line-height: 1; letter-spacing: -.03em; margin: 0 0 18px; text-transform: uppercase; }
 .modal-desc { color: var(--text-secondary); font-size: 13px; margin: 0 0 22px; }
@@ -757,7 +788,7 @@ body.flash-mode .garment-hotspots { filter: drop-shadow(0 0 10px var(--accent-co
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .is-loading { pointer-events: none !important; opacity: .7 !important; }
-.btn.is-loading::before, .quick-add.is-loading::before, .quick-inspect.is-loading::before {
+.btn.is-loading::before, .add-product.is-loading::before {
   content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 10px;
   border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
   animation: spin .65s linear infinite;
@@ -911,7 +942,7 @@ body.flash-mode .garment-hotspots { filter: drop-shadow(0 0 10px var(--accent-co
 
 /* Touch devices have no hover — keep card actions reachable. */
 @media (hover: none) {
-  .quick-inspect { opacity: 1; transform: none; }
+  /* ADD PRODUCT is always visible on touch devices. */
 }
 
 /* ---------- Reduced motion ---------- */

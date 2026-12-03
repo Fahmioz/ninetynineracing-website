@@ -140,6 +140,9 @@
   /* ---------------- Quick view modal ---------------- */
   var modal = document.getElementById('modal');
   var modalMedia = document.getElementById('modal-media');
+  var modalMediaStage = document.getElementById('modal-media-stage');
+  var modalDots = document.getElementById('modal-dots');
+  var modalCount = document.getElementById('modal-count');
   var modalName = document.getElementById('modal-name');
   var modalSku = document.getElementById('modal-sku');
   var modalDesc = document.getElementById('modal-desc');
@@ -157,20 +160,115 @@
     document.body.classList.remove('modal-open');
   }
 
+  /* ----- Swipeable product media inside the modal ----- */
+  var activeTrack = null;
+
+  function trackIndex(track) {
+    if (!track || !track.children.length) return 0;
+    return Math.max(0, Math.min(track.children.length - 1,
+      Math.round(track.scrollLeft / Math.max(1, track.clientWidth))));
+  }
+
+  function updateGalleryUI() {
+    if (!activeTrack) return;
+    var n = activeTrack.children.length;
+    var i = trackIndex(activeTrack);
+    if (modalDots) {
+      Array.prototype.forEach.call(modalDots.children, function (dot, idx) {
+        dot.classList.toggle('active', idx === i);
+      });
+    }
+    if (modalCount) {
+      modalCount.textContent = String(i + 1).padStart(2, '0') + ' / ' + String(n).padStart(2, '0');
+    }
+  }
+
+  function goToImage(index) {
+    if (!activeTrack || !activeTrack.children.length) return;
+    var n = activeTrack.children.length;
+    var i = Math.max(0, Math.min(n - 1, index));
+    activeTrack.scrollTo({ left: i * activeTrack.clientWidth, behavior: 'smooth' });
+    updateGalleryUI();
+  }
+
+  function stepImage(dir) { goToImage(trackIndex(activeTrack) + dir); }
+
+  function bindGallery(track) {
+    var dragging = false, startX = 0, startScroll = 0;
+    track.addEventListener('pointerdown', function (e) {
+      // Touch devices use native scroll-snap; add mouse dragging for desktop.
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      dragging = true;
+      startX = e.clientX;
+      startScroll = track.scrollLeft;
+      track.classList.add('is-dragging');
+      try { track.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    track.addEventListener('pointermove', function (e) {
+      if (!dragging) return;
+      track.scrollLeft = startScroll - (e.clientX - startX);
+    });
+    function endDrag(e) {
+      if (!dragging) return;
+      dragging = false;
+      track.classList.remove('is-dragging');
+      try { track.releasePointerCapture(e.pointerId); } catch (err) {}
+      goToImage(trackIndex(track));
+    }
+    track.addEventListener('pointerup', endDrag);
+    track.addEventListener('pointercancel', endDrag);
+    track.addEventListener('lostpointercapture', endDrag);
+    track.addEventListener('scroll', updateGalleryUI, { passive: true });
+    track.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowRight') { e.preventDefault(); stepImage(1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); stepImage(-1); }
+    });
+  }
+
+  function renderGallery(track) {
+    activeTrack = track && track.children.length ? track : null;
+    if (modalDots) modalDots.innerHTML = '';
+    if (modalMedia) modalMedia.classList.toggle('has-multiple', !!activeTrack && activeTrack.children.length > 1);
+    if (!activeTrack) {
+      if (modalCount) modalCount.textContent = '';
+      return;
+    }
+    var n = activeTrack.children.length;
+    for (var i = 0; i < n; i++) {
+      var dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'media-dot';
+      dot.setAttribute('data-dot', String(i));
+      dot.setAttribute('aria-label', 'Image ' + (i + 1) + ' of ' + n);
+      modalDots.appendChild(dot);
+    }
+    activeTrack.scrollLeft = 0;
+    bindGallery(activeTrack);
+    updateGalleryUI();
+  }
+
+  document.getElementById('modal-prev') && document.getElementById('modal-prev').addEventListener('click', function () { stepImage(-1); });
+  document.getElementById('modal-next') && document.getElementById('modal-next').addEventListener('click', function () { stepImage(1); });
+  modalDots && modalDots.addEventListener('click', function (e) {
+    var dot = e.target.closest('[data-dot]');
+    if (dot) goToImage(parseInt(dot.getAttribute('data-dot'), 10));
+  });
+
   function openModal(card) {
     if (!modal || !card) return;
     try { currentProduct = JSON.parse(card.dataset.product); } catch (e) { return; }
     currentSize = '';
     qty = 1;
 
-    // Reuse the card's rendered media (uploaded media or SVG artwork).
+    // Reuse the card's rendered media (all uploaded images or SVG artwork).
     var source = card.querySelector('.media-normal');
-    modalMedia.innerHTML = '';
+    if (modalMediaStage) modalMediaStage.innerHTML = '';
     if (source) {
       var clone = source.cloneNode(true);
       clone.classList.remove('media-layer', 'media-normal');
-      modalMedia.appendChild(clone);
+      modalMediaStage.appendChild(clone);
     }
+    renderGallery(modalMediaStage && modalMediaStage.querySelector('.product-media-track'));
 
     modalName.textContent = currentProduct.name;
     modalSku.textContent = 'SKU // ' + currentProduct.sku + (currentProduct.badge ? ' · ' + currentProduct.badge : '');
@@ -209,8 +307,8 @@
   }
 
   cards.forEach(function (card) {
-    var inspect = card.querySelector('.quick-inspect');
-    if (inspect) inspect.addEventListener('click', function () { openModal(card); });
+    var addProduct = card.querySelector('.add-product');
+    if (addProduct) addProduct.addEventListener('click', function () { openModal(card); });
   });
   modal && modal.querySelectorAll('[data-modal-close]').forEach(function (el) {
     el.addEventListener('click', closeModal);
@@ -322,17 +420,7 @@
     });
   }
 
-  cards.forEach(function (card) {
-    var btn = card.querySelector('.quick-add');
-    if (!btn) return;
-    btn.addEventListener('click', function () {
-      var p = null;
-      try { p = JSON.parse(card.dataset.product); } catch (e) { return; }
-      var size = btn.dataset.size || (p.sizes || []).find(function (s) { return (p.sold_out || []).indexOf(s) === -1; });
-      if (!size) { openModal(card); return; }
-      addToCart(p.id, size, 1, btn);
-    });
-  });
+  // ADD PRODUCT opens quick view; bagging happens inside the modal.
 
   cartItemsEl && cartItemsEl.addEventListener('click', function (e) {
     var btn = e.target.closest('button');

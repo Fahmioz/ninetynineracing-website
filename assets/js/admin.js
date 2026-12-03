@@ -358,6 +358,88 @@
     return item.artHtml || '';
   }
 
+  /* ---- Reorderable product media (first thumbnail = first image shown) ---- */
+  var mediaOrderEl = document.getElementById('media-order');
+  var productMedia = [];
+
+  function mediaItems(p) {
+    if (p && p.images && p.images.length) {
+      return p.images.map(function (m) {
+        return { path: m.path || '', type: m.type || 'image' };
+      });
+    }
+    if (p && p.image) return [{ path: p.image, type: p.image_type || 'image' }];
+    return [];
+  }
+
+  function syncMediaOrder() {
+    if (mediaOrderEl) mediaOrderEl.value = JSON.stringify(productMedia.map(function (m) { return m.path; }));
+  }
+
+  function paintMedia() {
+    var prev = document.getElementById('product-preview');
+    if (!prev) return;
+    prev.classList.toggle('is-gallery', productMedia.length > 1);
+    if (!productMedia.length) {
+      prev.innerHTML = '<span>SVG ARTWORK FALLBACK ACTIVE</span>';
+      syncMediaOrder();
+      return;
+    }
+    prev.innerHTML = productMedia.map(function (m, i) {
+      var isVid = m.type === 'video' || /\.(mp4|webm)(\?|$)/i.test(m.path);
+      var tag = isVid
+        ? '<video src="' + esc(m.path) + '" muted autoplay loop playsinline></video>'
+        : '<img src="' + esc(m.path) + '" alt="">';
+      return '<div class="preview-thumb" draggable="true" data-index="' + i + '">' +
+        '<span class="thumb-order">' + (i + 1) + '</span>' +
+        '<span class="thumb-actions">' +
+          '<button type="button" class="thumb-move" data-move="-1" aria-label="Move earlier">&#8592;</button>' +
+          '<button type="button" class="thumb-move" data-move="1" aria-label="Move later">&#8594;</button>' +
+        '</span>' + tag + '</div>';
+    }).join('');
+    syncMediaOrder();
+  }
+
+  function setProductMedia(p) {
+    productMedia = mediaItems(p);
+    paintMedia();
+  }
+
+  function reorderMedia(from, to) {
+    if (from < 0 || to < 0 || from >= productMedia.length || to >= productMedia.length || from === to) return;
+    var moved = productMedia.splice(from, 1)[0];
+    productMedia.splice(to, 0, moved);
+    paintMedia();
+  }
+
+  var previewEl = document.getElementById('product-preview');
+  var mediaDragIndex = -1;
+  if (previewEl) {
+    previewEl.addEventListener('dragstart', function (e) {
+      var thumb = e.target.closest('.preview-thumb');
+      if (!thumb) return;
+      mediaDragIndex = parseInt(thumb.getAttribute('data-index'), 10);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    });
+    previewEl.addEventListener('dragover', function (e) {
+      if (e.target.closest('.preview-thumb')) e.preventDefault();
+    });
+    previewEl.addEventListener('drop', function (e) {
+      var thumb = e.target.closest('.preview-thumb');
+      if (!thumb || mediaDragIndex < 0) return;
+      e.preventDefault();
+      reorderMedia(mediaDragIndex, parseInt(thumb.getAttribute('data-index'), 10));
+      mediaDragIndex = -1;
+    });
+    previewEl.addEventListener('dragend', function () { mediaDragIndex = -1; });
+    previewEl.addEventListener('click', function (e) {
+      var btn = e.target.closest('.thumb-move');
+      if (!btn) return;
+      var i = parseInt(btn.closest('.preview-thumb').getAttribute('data-index'), 10);
+      reorderMedia(i, i + parseInt(btn.getAttribute('data-move'), 10));
+    });
+  }
+
   function renderProducts() {
     if (!productList) return;
     productList.innerHTML = '';
@@ -405,15 +487,18 @@
     setChecks('sizes[]', p.sizes);
     setChecks('sold_out[]', p.sold_out);
     productTitle.textContent = 'EDIT PRODUCT';
-    var prev = document.getElementById('product-preview');
-    prev.innerHTML = p.image ? thumbHtml(p) : '<span>SVG ARTWORK FALLBACK ACTIVE</span>';
+    setProductMedia(p);
     productForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function resetProductForm() {
     productForm.reset();
     document.getElementById('product-id').value = '';
-    document.getElementById('product-preview').innerHTML = '<span>NO MEDIA — SVG ARTWORK WILL BE USED</span>';
+    productMedia = [];
+    syncMediaOrder();
+    var resetPrev = document.getElementById('product-preview');
+    resetPrev.classList.remove('is-gallery');
+    resetPrev.innerHTML = '<span>NO MEDIA — SVG ARTWORK WILL BE USED</span>';
     productTitle.textContent = 'ADD PRODUCT';
     msg(productMsg, '');
   }
@@ -421,6 +506,7 @@
 
   if (productForm) productForm.addEventListener('submit', function (e) {
     e.preventDefault();
+    syncMediaOrder();
     busy(productForm.querySelector('button[type="submit"]'), post('product_save', new FormData(productForm)), 'SAVING PRODUCT…').then(function (res) {
       if (res.ok) { status('SAVED ✓'); reloadWithTab('products'); }
       else msg(productMsg, res.error || 'SAVE FAILED', true);

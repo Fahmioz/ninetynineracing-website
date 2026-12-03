@@ -525,13 +525,18 @@ function handle_upload(string $field, string $dir): array
     if (!isset($_FILES[$field]) || $_FILES[$field]['error'] === UPLOAD_ERR_NO_FILE) {
         return [null, null];
     }
-    $file = $_FILES[$field];
-    if ($file['error'] !== UPLOAD_ERR_OK) return [null, 'UPLOAD_ERROR'];
-    if (!is_uploaded_file($file['tmp_name'])) return [null, 'INVALID_UPLOAD'];
+    return store_uploaded_file($_FILES[$field], $dir);
+}
+
+/** Validate and store one already-normalized uploaded file. */
+function store_uploaded_file(array $file, string $dir): array
+{
+    if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) return [null, 'UPLOAD_ERROR'];
+    if (!is_uploaded_file((string)($file['tmp_name'] ?? ''))) return [null, 'INVALID_UPLOAD'];
 
     $finfo = new finfo(FILEINFO_MIME_TYPE);
-    $mime = $finfo->file($file['tmp_name']);
-    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+    $mime = $finfo->file((string)$file['tmp_name']);
+    $ext = strtolower(pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
 
     $allowed = [
         'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg',
@@ -541,13 +546,13 @@ function handle_upload(string $field, string $dir): array
     if (!isset($allowed[$ext]) || $allowed[$ext] !== $mime) {
         return [null, 'UNSUPPORTED_FILE_TYPE'];
     }
-    if ($file['size'] > 40 * 1024 * 1024) return [null, 'FILE_TOO_LARGE'];
+    if ((int)($file['size'] ?? 0) > 40 * 1024 * 1024) return [null, 'FILE_TOO_LARGE'];
 
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $name = bin2hex(random_bytes(10)) . '.' . $ext;
     $dest = $dir . DIRECTORY_SEPARATOR . $name;
     if (!@mkdir($dir, 0775, true) && !is_dir($dir)) return [null, 'UPLOAD_DIR_ERROR'];
-    if (!move_uploaded_file($file['tmp_name'], $dest)) return [null, 'MOVE_FAILED'];
+    if (!move_uploaded_file((string)$file['tmp_name'], $dest)) return [null, 'MOVE_FAILED'];
     @chmod($dest, 0644);
     $relative = relative_upload($dest);
     clearstatcache(true, $dest);
@@ -556,6 +561,38 @@ function handle_upload(string $field, string $dir): array
         return [null, 'UPLOAD_VERIFY_FAILED'];
     }
     return [$relative, null];
+}
+
+/** Store multiple uploads; `name="image_file[]"`. */
+function handle_upload_many(string $field, string $dir): array
+{
+    if (!isset($_FILES[$field])) return [[], null];
+    $bucket = $_FILES[$field];
+    if (!is_array($bucket['name'] ?? null)) {
+        if (($bucket['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) return [[], null];
+        [$one, $err] = store_uploaded_file($bucket, $dir);
+        return $one ? [[$one], null] : [[], $err];
+    }
+    $count = count((array)$bucket['name']);
+    $uploaded = [];
+    for ($i = 0; $i < $count; $i++) {
+        $error = (int)((array)($bucket['error'] ?? []))[$i] ?? UPLOAD_ERR_OK;
+        if ($error === UPLOAD_ERR_NO_FILE) continue;
+        $file = [
+            'name' => ((array)$bucket['name'])[$i] ?? '',
+            'tmp_name' => ((array)($bucket['tmp_name'] ?? []))[$i] ?? '',
+            'error' => $error,
+            'size' => ((array)($bucket['size'] ?? []))[$i] ?? 0,
+            'type' => ((array)($bucket['type'] ?? []))[$i] ?? '',
+        ];
+        [$one, $err] = store_uploaded_file($file, $dir);
+        if ($err) {
+            foreach ($uploaded as $path) delete_upload($path);
+            return [[], $err];
+        }
+        if ($one) $uploaded[] = $one;
+    }
+    return [$uploaded, null];
 }
 
 /** True when a stored relative path points at an actual uploaded file. */
@@ -909,23 +946,70 @@ if ($action === 'product_save') {
     $product['image_type'] = in_array($requestedType, ['image', 'video'], true) ? $requestedType : 'image';
 
     $clear = !empty($_POST['clear_image']);
-    [$uploaded, $err] = handle_upload('image_file', UPLOAD_PRODUCTS);
+    $oldImages = product_image_entries($product);
+    $existingImages = $clear ? [] : $oldImages;
+    [$uploadedPaths, $err] = handle_upload_many('image_file', UPLOAD_PRODUCTS);
     if ($err) json_response(['ok' => false, 'error' => $err], 400);
-    if ($uploaded) {
-        if (!media_file_exists($uploaded)) {
-            rollback_upload($uploaded);
+    $uploadedImages = [];
+    foreach ($uploadedPaths as $uploadedPath) {
+        if (!media_file_exists($uploadedPath)) {
+            foreach ($uploadedPaths as $cleanup) rollback_upload($cleanup);
             json_response(['ok' => false, 'error' => 'UPLOAD_VERIFY_FAILED'], 500);
         }
-        if (!empty($product['image'])) delete_upload($product['image']);
-        $product['image'] = $uploaded;
-        // Render as video when a video was uploaded, regardless of the form selector.
-        $product['image_type'] = is_video_path($uploaded) ? 'video' : 'image';
+        $uploadedImages[] = [
+            'path' => $uploadedPath,
+            'type' => is_video_path($uploadedPath) ? 'video' : 'image',
+        ];
+    }
+
+    if ($uploadedImages !== []) {
+        // Newly selected files replace the current media set. Use clear_image
+        // or edit again to manage existing files; compatibility stays `image`.
+        $images = $uploadedImages;
     } elseif (!empty($_POST['image_url'])) {
         $url = filter_var(trim((string)$_POST['image_url']), FILTER_VALIDATE_URL);
-        if ($url) $product['image'] = $url;
+        $images = $url ? [['path' => $url, 'type' => is_video_path($url) ? 'video' : 'image']] : $existingImages;
     } elseif ($clear) {
-        if (!empty($product['image'])) delete_upload($product['image']);
-        $product['image'] = '';
+        $images = [];
+    } else {
+        $images = $existingImages;
+    }
+
+    // Optional display order from the admin media thumbnails. Reorder the
+    // current set by path; unknown/omitted paths keep their relative order.
+    $orderRaw = trim((string)($_POST['media_order'] ?? ''));
+    if ($orderRaw !== '' && $uploadedImages === [] && $images !== []) {
+        $decoded = json_decode($orderRaw, true);
+        if (is_array($decoded)) {
+            $byPath = [];
+            foreach ($images as $media) {
+                $byPath[(string)$media['path']] = $media;
+            }
+            $ordered = [];
+            foreach ($decoded as $path) {
+                if (is_string($path) && isset($byPath[$path])) {
+                    $ordered[] = $byPath[$path];
+                    unset($byPath[$path]);
+                }
+            }
+            foreach ($byPath as $media) {
+                $ordered[] = $media;
+            }
+            if ($ordered !== []) $images = $ordered;
+        }
+    }
+
+    $product['images'] = array_values($images);
+    $product['image'] = $images[0]['path'] ?? '';
+    $product['image_type'] = $images[0]['type'] ?? $requestedType;
+
+    // Remove replaced uploaded files after validation; keep external URLs.
+    if ($uploadedImages !== [] || $clear) {
+        $keep = array_map(static fn($m) => $m['path'], $images);
+        foreach ($oldImages as $oldMedia) {
+            $path = (string)$oldMedia['path'];
+            if (!in_array($path, $keep, true)) delete_upload($path);
+        }
     }
 
     if ($isNew) {
@@ -936,10 +1020,10 @@ if ($action === 'product_save') {
         }
     }
     if (!write_store($store)) {
-        rollback_upload($uploaded);
+        foreach ($uploadedPaths as $uploadedPath) rollback_upload($uploadedPath);
         json_response(['ok' => false, 'error' => 'SAVE_FAILED', 'detail' => store_last_error()], 500);
     }
-    json_response(['ok' => true, 'id' => $product['id'], 'image' => $product['image'], 'image_type' => $product['image_type']]);
+    json_response(['ok' => true, 'id' => $product['id'], 'image' => $product['image'], 'image_type' => $product['image_type'], 'images' => $product['images']]);
 }
 
 if ($action === 'product_delete') {
@@ -947,7 +1031,9 @@ if ($action === 'product_delete') {
     $id = field('id', 80);
     foreach ($store['products'] as $i => $p) {
         if ($p['id'] === $id) {
-            if (!empty($p['image'])) delete_upload($p['image']);
+            foreach (product_image_entries($p) as $media) {
+                if (strpos((string)$media['path'], 'uploads/') === 0) delete_upload((string)$media['path']);
+            }
             array_splice($store['products'], $i, 1);
             $store['products'] = reindex_order($store['products']);
             save_store_or_fail($store);

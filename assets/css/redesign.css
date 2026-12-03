@@ -118,11 +118,12 @@ body { background: #000; }
 /* ---------- Lookbook runway ---------- */
 .lookbook-runway { background: #000; }
 .lookbook-head { padding: 60px clamp(20px, 5vw, 80px) 20px; }
+/* Runway shows original color always - images AND mp4/webm videos. */
 .lookbook-card img, .lookbook-card video {
-  filter: grayscale(1) contrast(1.15);
-  transition: filter .4s ease, transform .6s ease;
+  filter: none;
+  transition: transform .6s ease;
 }
-.lookbook-card:hover img, .lookbook-card:hover video { filter: grayscale(0); transform: scale(1.03); }
+.lookbook-card:hover img, .lookbook-card:hover video { filter: none; transform: scale(1.03); }
 .lookbook-card-meta h3 { font-family: var(--font-display); font-size: 28px; text-transform: uppercase; letter-spacing: -.02em; }
 .frame-readout { font-family: var(--font-mono); }
 
@@ -149,8 +150,8 @@ body { background: #000; }
   border-color: #1a1a1a;
 }
 .card-media { aspect-ratio: 4 / 5; background: #0c0c0c; }
-.card-media .media-el { filter: grayscale(.7) contrast(1.08); transition: filter .4s ease, transform .6s ease; }
-.product-card:hover .card-media .media-el { filter: grayscale(0); transform: scale(1.04); }
+.card-media .media-el { filter: none; transition: transform .6s ease; }
+.product-card:hover .card-media .media-el { filter: none; transform: scale(1.04); }
 .card-badge {
   background: #fff;
   color: #000;
@@ -164,14 +165,14 @@ body { background: #000; }
 .card-price { font-family: var(--font-display); font-size: 20px; font-weight: 800; }
 .card-name { font-size: clamp(20px, 2.1vw, 30px); line-height: .95; margin-bottom: 12px; }
 .card-material { font-size: 9px; letter-spacing: .1em; margin-bottom: 20px; }
-.quick-add {
+.add-product {
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: .16em;
   padding: 13px;
   border: 1px solid #333;
 }
-.quick-add:hover { background: var(--accent-color); border-color: var(--accent-color); color: #fff; }
+.add-product:hover { background: var(--accent-color); border-color: var(--accent-color); color: #fff; }
 
 /* ---------- Editorial feature strip ---------- */
 .drop-policy { background: #000; border-color: #1a1a1a; }

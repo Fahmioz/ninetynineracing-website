@@ -7,11 +7,11 @@
         "announcement": "LIMITED DROP | NUMBERED PIECES | NEVER RESTOCKED | #NORULESJUSTCULTURE"
     },
     "hero": {
-        "headline": "NOCTURNAL SERIES\\nDROP 01",
+        "headline": "RACING SERIES\\nDROP 01",
         "subheadline": "LIMITED DROP | NUMBERED PIECES | NEVER RESTOCKED | #NORULESJUSTCULTURE",
         "cta_text": "SHOP ALL",
-        "media_type": "image",
-        "media_path": "uploads/media/fc7108b9209214edc771.jpg"
+        "media_type": "video",
+        "media_path": "uploads/media/69d5984a563d0d401a3a.mp4"
     },
     "shipping_threshold": 150,
     "products": [
@@ -31,14 +31,29 @@
                 "M",
                 "L",
                 "XL",
-                "XXL"
+                "XXL",
+                "ONE SIZE"
             ],
             "sold_out": [
                 "XXL"
             ],
-            "image": "",
+            "image": "uploads/products/bd1b38a0e68ffdca55d5.png",
             "image_type": "image",
-            "sort_order": 0
+            "sort_order": 0,
+            "images": [
+                {
+                    "path": "uploads/products/bd1b38a0e68ffdca55d5.png",
+                    "type": "image"
+                },
+                {
+                    "path": "uploads/products/3b8a96c76fe02b0151d1.png",
+                    "type": "image"
+                },
+                {
+                    "path": "uploads/products/554a4cc11728ba06d1e4.png",
+                    "type": "image"
+                }
+            ]
         },
         {
             "id": "p-apex-jacket",
@@ -59,9 +74,23 @@
                 "XXL"
             ],
             "sold_out": [],
-            "image": "",
+            "image": "uploads/products/8888adbe18c9c77c64dc.png",
             "image_type": "image",
-            "sort_order": 1
+            "sort_order": 1,
+            "images": [
+                {
+                    "path": "uploads/products/8888adbe18c9c77c64dc.png",
+                    "type": "image"
+                },
+                {
+                    "path": "uploads/products/ddf4814091ac3ace31af.png",
+                    "type": "image"
+                },
+                {
+                    "path": "uploads/products/eb368e65a2aef4ce10c5.png",
+                    "type": "image"
+                }
+            ]
         },
         {
             "id": "p-telemetry-tee",
@@ -84,117 +113,23 @@
             "sold_out": [
                 "S"
             ],
-            "image": "",
+            "image": "uploads/products/3823370feaf520e32cf0.png",
             "image_type": "image",
-            "sort_order": 2
-        },
-        {
-            "id": "p-pitcrew-vest",
-            "name": "99 Pit-Crew Utility Vest",
-            "sku": "NNR-PCV-004",
-            "category": "ACCESSORIES",
-            "price": 118,
-            "badge": "LIMITED",
-            "material": "300GSM CANVAS RIPSTOP",
-            "fit": "RELAXED / LAYERING",
-            "art": "utility",
-            "description": "Utility vest with six pockets, webbing loops and a reflective back hit. Engineered for the pit lane and the street.",
-            "sizes": [
-                "M",
-                "L",
-                "XL",
-                "XXL"
-            ],
-            "sold_out": [
-                "XXL"
-            ],
-            "image": "",
-            "image_type": "image",
-            "sort_order": 3
-        },
-        {
-            "id": "p-schematic-longsleeve",
-            "name": "Circuit Schematic Longsleeve",
-            "sku": "NNR-CSL-005",
-            "category": "TEES",
-            "price": 78,
-            "badge": "",
-            "material": "240GSM RINGSPUN COTTON",
-            "fit": "REGULAR / TRUE TO SIZE",
-            "art": "schematic",
-            "description": "Longsleeve tee covered in a technical circuit schematic. Ribbed cuffs and a reflective starter graphic at the sleeve.",
-            "sizes": [
-                "S",
-                "M",
-                "L",
-                "XL",
-                "XXL"
-            ],
-            "sold_out": [],
-            "image": "",
-            "image_type": "image",
-            "sort_order": 4
-        },
-        {
-            "id": "p-balaclava",
-            "name": "Thermal Riding Balaclava",
-            "sku": "NNR-THB-006",
-            "category": "ACCESSORIES",
-            "price": 48,
-            "badge": "CORE",
-            "material": "180GSM THERMAL FLEECE",
-            "fit": "ONE SIZE",
-            "art": "balaclava",
-            "description": "Full-coverage thermal balaclava with flatlock seams and a reflective forehead band. Fits under any helmet.",
-            "sizes": [
-                "ONE SIZE"
-            ],
-            "sold_out": [],
-            "image": "",
-            "image_type": "image",
-            "sort_order": 5
-        },
-        {
-            "id": "p-carabiner",
-            "name": "NNR Metal Carabiner Keytag",
-            "sku": "NNR-MCK-007",
-            "category": "ACCESSORIES",
-            "price": 24,
-            "badge": "",
-            "material": "ANODIZED ALUMINUM",
-            "fit": "ONE SIZE",
-            "art": "carabiner",
-            "description": "Die-cast metal carabiner keytag with a matte black finish and laser-etched 99 logo. A tiny piece of the track.",
-            "sizes": [
-                "ONE SIZE"
-            ],
-            "sold_out": [],
-            "image": "",
-            "image_type": "image",
-            "sort_order": 6
-        },
-        {
-            "id": "p-phantom-zip",
-            "name": "Phantom Zip Hoodie",
-            "sku": "NNR-PZH-008",
-            "category": "HOODIES",
-            "price": 148,
-            "badge": "LOW STOCK",
-            "material": "500GSM HEAVYWEIGHT FLEECE",
-            "fit": "RELAXED / TRUE TO SIZE",
-            "art": "phantom",
-            "description": "Full-zip heavyweight hoodie with a matte silicone NNR plaque and reflective tape down the sleeves. The quiet one.",
-            "sizes": [
-                "S",
-                "M",
-                "L",
-                "XL",
-                "XXL"
-            ],
-            "sold_out": [],
-            "image": "",
-            "image_type": "image",
-            "sort_order": 7
+            "sort_order": 2,
+            "images": [
+                {
+                    "path": "uploads/products/3823370feaf520e32cf0.png",
+                    "type": "image"
+                },
+                {
+                    "path": "uploads/products/10e484f1ef311ba128a8.png",
+                    "type": "image"
+                },
+                {
+                    "path": "uploads/products/1c16b75adbfde6d2a141.png",
+                    "type": "image"
+                }
+            ]
         }
     ],
     "lookbook": [
@@ -203,7 +138,7 @@
             "title": "NIGHT SHIFT",
             "caption": "01 // Reflective testing, 02:14am, industrial district.",
             "media_type": "image",
-            "media_path": "uploads/media/1b25e4d6aa4a1ed0a206.jpg",
+            "media_path": "uploads/media/33bb8d2b446fccb2fcc0.jpeg",
             "art": "look-1",
             "sort_order": 0
         },
@@ -212,7 +147,7 @@
             "title": "APEX LINE",
             "caption": "02 // Pre-dawn warm up laps. Track jacket in technical twill.",
             "media_type": "image",
-            "media_path": "uploads/media/e1d366c00d4ec434cfc7.jpg",
+            "media_path": "uploads/media/960d033a350b3173d16e.jpeg",
             "art": "look-2",
             "sort_order": 1
         },
@@ -221,7 +156,7 @@
             "title": "PIT CREW",
             "caption": "03 // Utility vest loaded and ready for the window.",
             "media_type": "image",
-            "media_path": "uploads/media/98795ee271d6c8a0438f.jpg",
+            "media_path": "uploads/media/f01ea9ee028c62e55582.jpeg",
             "art": "look-3",
             "sort_order": 2
         },
@@ -230,22 +165,13 @@
             "title": "TELEMETRY",
             "caption": "04 // Data never lies. Heavy box tee, full-send fit.",
             "media_type": "image",
-            "media_path": "uploads/media/a2f15001d45a73a504b3.jpg",
+            "media_path": "uploads/media/0f638527fed429c53cdf.jpeg",
             "art": "look-4",
             "sort_order": 3
-        },
-        {
-            "id": "lb-ced73e4d23c1",
-            "sort_order": 4,
-            "title": "UNTITLED",
-            "caption": "",
-            "art": "look-1",
-            "media_path": "uploads/media/90ce621507047d55a37f.jpg",
-            "media_type": "image"
         }
     ],
     "subscribers": [],
-    "updated_at": "2026-12-02T02:23:35+00:00",
+    "updated_at": "2026-12-03T09:09:34+00:00",
     "easyparcel": {
         "enabled": true,
         "client_id": "d1e40937-e0b4-4603-bff9-c0a87469c89f",
@@ -290,5 +216,30 @@
             "singapore_brunei": 35,
             "overseas": 120
         }
+    },
+    "currency": {
+        "default": "MYR",
+        "rates": {
+            "MYR": 1,
+            "SGD": 0.3,
+            "BND": 0.3,
+            "USD": 0.225,
+            "EUR": 0.2,
+            "GBP": 0.17,
+            "AUD": 0.345,
+            "CNY": 1.62,
+            "JPY": 34
+        }
+    },
+    "storefront": {
+        "hero_eyebrow": "LIMITED DROP / NUMBERED PIECES / NEVER RESTOCKED",
+        "lookbook_kicker": "[ 02 ] THE LOOKBOOK",
+        "lookbook_title": "THE RUNWAY",
+        "lookbook_swipe_hint": "SWIPE / DRAG TO EXPLORE",
+        "tech_kicker": "[ 03 ] GARMENT ANATOMY",
+        "tech_title": "MATERIAL BREAKDOWN",
+        "catalog_kicker": "[ 04 ] THE DROP",
+        "catalog_title": "DROP 01 / CATALOG",
+        "drop_alert_title": "LIMITED DROP"
     }
 }

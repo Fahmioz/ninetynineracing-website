@@ -23,6 +23,19 @@ function media_html(string $path, string $type, string $fallback, string $class 
     return '<img class="' . e($class) . '" src="' . $p . '" alt="" loading="lazy">';
 }
 
+/** Render a swipeable product media track; preserves original colors. */
+function render_product_media_track(array $media, string $fallback, string $class = 'media-el'): string
+{
+    if ($media === []) return $fallback;
+    $html = '<div class="product-media-track" tabindex="0" aria-label="Product images; swipe horizontally">';
+    foreach ($media as $entry) {
+        $path = (string)($entry['path'] ?? '');
+        $type = (string)($entry['type'] ?? 'image');
+        $html .= '<div class="product-media-slide">' . media_html($path, $type, $fallback, $class) . '</div>';
+    }
+    return $html . '</div>';
+}
+
 /** Render the hero background media. */
 function hero_media(array $hero): string
 {
@@ -261,22 +274,22 @@ include __DIR__ . '/includes/header.php';
               'fit' => $p['fit'] ?? '', 'description' => $p['description'] ?? '',
               'sizes' => $sizes, 'sold_out' => $p['sold_out'] ?? [],
               'image' => $p['image'] ?? '', 'image_type' => $p['image_type'] ?? 'image',
+              'images' => product_image_entries($p),
               'art' => $p['art'] ?? 'reflective',
           ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         ?>
         <article class="product-card reveal" data-category="<?= e($p['category']) ?>" data-price="<?= e($p['price']) ?>" data-order="<?= $i ?>" data-product='<?= $dataProduct ?>' style="--stagger: <?= $stagger ?>s">
           <div class="card-media">
-            <div class="media-layer media-normal"><?= media_html($p['image'] ?? '', $p['image_type'] ?? 'image', product_art($p, false), 'media-el') ?></div>
-            <div class="media-layer media-flash"><?= media_html($p['image'] ?? '', $p['image_type'] ?? 'image', product_art($p, true), 'media-el') ?></div>
+            <div class="media-layer media-normal"><?= render_product_media_track(product_image_entries($p), product_art($p, false), 'media-el') ?></div>
+            <div class="media-layer media-flash"><?= render_product_media_track(product_image_entries($p), product_art($p, true), 'media-el') ?></div>
             <?php if (!empty($p['badge'])): ?><span class="card-badge"><?= e($p['badge']) ?></span><?php endif; ?>
             <button class="flash-toggle" type="button" aria-label="Toggle reflective flash preview">&#9679; FLASH</button>
-            <button class="quick-inspect" type="button">QUICK INSPECT <span>&#8599;</span></button>
           </div>
           <div class="card-info">
             <div class="card-sku-row"><span class="card-sku"><?= e($p['sku']) ?></span><span class="card-price"><?= $price ?></span></div>
             <h3 class="card-name"><?= e($p['name']) ?></h3>
             <div class="card-material"><?= e($p['material']) ?> <i>//</i> <?= e($p['fit']) ?></div>
-            <button class="quick-add" type="button" data-size="<?= e($firstSize) ?>">+ QUICK ADD</button>
+            <button class="add-product" type="button">ADD PRODUCT <span>&#8599;</span></button>
           </div>
         </article>
       <?php endforeach; ?>
@@ -371,7 +384,13 @@ include __DIR__ . '/includes/header.php';
   <div class="modal-backdrop" data-modal-close></div>
   <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-name">
     <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button>
-    <div class="modal-media" id="modal-media"></div>
+    <div class="modal-media" id="modal-media">
+      <div class="modal-media-stage" id="modal-media-stage"></div>
+      <span class="media-count" id="modal-count"></span>
+      <button class="media-nav media-prev" id="modal-prev" type="button" aria-label="Previous image">&#8592;</button>
+      <button class="media-nav media-next" id="modal-next" type="button" aria-label="Next image">&#8594;</button>
+      <div class="media-dots" id="modal-dots" aria-label="Choose image"></div>
+    </div>
     <div class="modal-info">
       <span class="section-kicker" id="modal-sku">SKU</span>
       <h2 id="modal-name">PRODUCT</h2>

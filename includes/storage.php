@@ -485,6 +485,50 @@ function write_store(array $store): bool
     return true;
 }
 
+/** Product media list: [['path'=>..., 'type'=>image|video], ...], first image stays `image`. */
+function product_image_entries(array $product): array
+{
+    $entries = [];
+    if (is_array($product['images'] ?? null)) {
+        foreach ($product['images'] as $item) {
+            if (is_string($item)) {
+                $path = trim($item);
+                $type = preg_match('~\.(mp4|webm)(\?|$)~i', $path) ? 'video' : 'image';
+            } elseif (is_array($item)) {
+                $path = trim((string)($item['path'] ?? $item['image'] ?? $item['url'] ?? $item['media_path'] ?? ''));
+                $type = (string)($item['type'] ?? $item['image_type'] ?? $item['media_type'] ?? '');
+                if (!in_array($type, ['image', 'video'], true)) {
+                    $type = preg_match('~\.(mp4|webm)(\?|$)~i', $path) ? 'video' : 'image';
+                }
+            } else {
+                continue;
+            }
+            if ($path === '') continue;
+            $entries[] = ['path' => $path, 'type' => $type];
+        }
+    }
+    if ($entries === []) {
+        $path = trim((string)($product['image'] ?? ''));
+        if ($path !== '') {
+            $type = (string)($product['image_type'] ?? 'image');
+            if (!in_array($type, ['image', 'video'], true)) {
+                $type = preg_match('~\.(mp4|webm)(\?|$)~i', $path) ? 'video' : 'image';
+            }
+            $entries[] = ['path' => $path, 'type' => $type];
+        }
+    }
+    // De-duplicate same path+type.
+    $seen = [];
+    $out = [];
+    foreach ($entries as $entry) {
+        $key = $entry['type'] . '|' . $entry['path'];
+        if (isset($seen[$key])) continue;
+        $seen[$key] = true;
+        $out[] = $entry;
+    }
+    return $out;
+}
+
 /** Find a product by id. */
 function find_product(array $store, string $id): ?array
 {

@@ -225,6 +225,7 @@ $adminLerp = (float)($store['theme']['scroll_lerp'] ?? 0.1);
             <form id="product-form" enctype="multipart/form-data">
               <input type="hidden" name="csrf_token" value="<?= e($csrf) ?>">
               <input type="hidden" name="id" id="product-id">
+              <input type="hidden" name="media_order" id="media-order">
               <div class="field-row">
                 <label class="field">NAME<input type="text" name="name" required maxlength="150"></label>
                 <label class="field">SKU<input type="text" name="sku" maxlength="60" placeholder="NNR-XXX-000"></label>
@@ -266,8 +267,9 @@ $adminLerp = (float)($store['theme']['scroll_lerp'] ?? 0.1);
                 <label class="field">MEDIA TYPE<select name="image_type"><option value="image">PHOTO / IMAGE</option><option value="video">VIDEO (MP4 / WEBM)</option></select></label>
                 <label class="field">OR EXTERNAL URL<input type="url" name="image_url" placeholder="https://..."></label>
               </div>
-              <label class="field">UPLOAD PHOTO OR VIDEO (JPG, PNG, WEBP, MP4, WEBM)<input type="file" name="image_file" accept=".jpg,.jpeg,.png,.webp,.mp4,.webm"></label>
+              <label class="field">UPLOAD PHOTOS OR VIDEOS (JPG, PNG, WEBP, MP4, WEBM)<input type="file" name="image_file[]" accept=".jpg,.jpeg,.png,.webp,.mp4,.webm" multiple></label>
               <label class="check-line"><input type="checkbox" name="clear_image" value="1"> Clear existing image / use SVG artwork</label>
+              <p class="hint">MEDIA ORDER — drag thumbnails or use the arrows; the first one displays first on the storefront.</p>
               <div class="upload-preview" id="product-preview"></div>
               <button type="submit" class="btn-accent save-btn">SAVE PRODUCT &#8599;</button>
               <div class="form-msg" id="product-msg"></div>
